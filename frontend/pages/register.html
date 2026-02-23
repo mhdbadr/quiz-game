@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quiz-Game | Registrierung</title>
+
+    <!-- Bootstrap einbinden -->
+    <link rel="stylesheet" href="../node_modules/bootstrap/dist/css/bootstrap.min.css" />
+
+    <!-- Font Awesome einbinden -->
+    <link rel="stylesheet" href="../node_modules/@fortawesome/fontawesome-free/css/all.min.css" />
+
+</head>
+<body class="bg-light">
+
+<main class="container min-vh-100 d-flex align-items-center justify-content-center py-4">
+    <div class="row w-100 justify-content-center">
+        <div class="col-12 col-sm-10 col-md-8 col-lg-6 col-xl-5">
+
+            <div class="card shadow-sm border-0">
+                <!-- Farbakzent oben -->
+                <div class="bg-success rounded-top" style="height: 8px;"></div>
+
+                <div class="card-body p-4">
+                    <div class="text-center mb-4">
+                        <div class="mb-2">
+                            <i class="fa-solid fa-user-plus text-success fs-2"></i>
+                        </div>
+                        <h1 class="h3 mb-1">Registrierung</h1>
+                        <p class="text-muted mb-0">Erstelle deinen Account für das Quiz-Game</p>
+                    </div>
+
+                    <!-- Fehler oder Erfolg -->
+                    <div id="registerError" class="alert alert-danger d-none" role="alert"></div>
+                    <div id="registerSuccess" class="alert alert-success d-none" role="alert"></div>
+
+                    <form id="registerForm" novalidate autocomplete="off">
+                        <!-- Benutzername -->
+                        <div class="mb-3">
+                            <label for="username" class="form-label fw-semibold">
+                                <i class="fa-regular fa-user me-1 text-secondary"></i>
+                                Benutzername
+                            </label>
+                            <input
+                                    type="text"
+                                    class="form-control"
+                                    id="username"
+                                    name="username"
+                                    placeholder="Benutzername wählen"
+                                    autocomplete="username"
+                                    minlength="3"
+                                    maxlength="30"
+                                    required
+                            />
+                            <div class="form-text">
+                                3–30 Zeichen.
+                            </div>
+                            <div class="invalid-feedback">
+                                Bitte einen gültigen Benutzernamen eingeben.
+                            </div>
+                        </div>
+
+                        <!-- RFID -->
+                        <div class="mb-3">
+                            <label for="rfidTag" class="form-label fw-semibold">
+                                <i class="fa-solid fa-id-card me-1 text-secondary"></i>
+                                RFID-Karte <span class="text-muted fw-normal">(optional)</span>
+                            </label>
+                            <input
+                                    type="text"
+                                    class="form-control"
+                                    id="rfidTag"
+                                    name="rfidTag"
+                                    placeholder="z. B. 04 9C 64 D2 45 2B 80"
+                                    autocomplete="off"
+                                    maxlength="32"
+                                    pattern="^([0-9A-Fa-f]{2}([ :]))*[0-9A-Fa-f]{2}$"
+                            />
+
+                            <div class="invalid-feedback">
+                                RFID-Format ist ungültig.
+                            </div>
+                        </div>
+
+                        <!-- Passwort -->
+                        <div class="mb-3">
+                            <label for="password" class="form-label fw-semibold">
+                                <i class="fa-solid fa-lock me-1 text-secondary"></i>
+                                Passwort
+                            </label>
+                            <div class="input-group">
+                                <input
+                                        type="password"
+                                        class="form-control"
+                                        id="password"
+                                        name="password"
+                                        placeholder="Passwort eingeben"
+                                        autocomplete="new-password"
+                                        minlength="8"
+                                        maxlength="64"
+                                        pattern="^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).{8,64}$"
+                                        required
+                                />
+                                <button class="btn btn-outline-secondary" type="button" id="togglePassword" aria-label="Passwort anzeigen">
+                                    <i class="fa-regular fa-eye"></i>
+                                </button>
+                            </div>
+                            <div class="form-text">
+                                Mind. 8 Zeichen: Groß/Klein, Zahl, Sonderzeichen
+                            </div>
+                            <div class="invalid-feedback">
+                                Bitte ein Passwort mit mindestens 8 Zeichen eingeben.
+                            </div>
+                        </div>
+
+                        <!-- Passwort wiederholen -->
+                        <div class="mb-3">
+                            <label for="passwordRepeat" class="form-label fw-semibold">
+                                <i class="fa-solid fa-lock me-1 text-secondary"></i>
+                                Passwort wiederholen
+                            </label>
+                            <input
+                                    type="password"
+                                    class="form-control"
+                                    id="passwordRepeat"
+                                    name="passwordRepeat"
+                                    placeholder="Passwort wiederholen"
+                                    autocomplete="new-password"
+                                    required
+                            />
+                            <div class="invalid-feedback">
+                                Passwörter stimmen nicht überein.
+                            </div>
+                        </div>
+
+                        <!-- Buttons -->
+                        <div class="row g-2 mt-3">
+                            <div class="col-12 col-sm-6">
+                                <button type="submit" class="btn btn-success w-100 fw-semibold btn-action">
+                                    <i class="fa-solid fa-user-check me-2"></i>Registrieren
+                                </button>
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <a href="./login.html" class="btn btn-outline-secondary w-100 fw-semibold btn-action">
+                                    <i class="fa-solid fa-arrow-left me-2"></i>Zurück zum Login
+                                </a>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</main>
