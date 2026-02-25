@@ -138,6 +138,33 @@ public class UserSQLDB implements UserDB {
       .map(rowSet -> rowSet.rowCount() == 0 ? Optional.empty() : Optional.of(mapRowToUser(rowSet.iterator().next())));
   }
 
+  @Override
+  public Future<Optional<User>> findByRfidTag(String rfidTag) {
+    if (rfidTag == null) {
+      return Future.failedFuture(new IllegalArgumentException("RFID tag cannot be null"));
+    }
+
+    return pool.preparedQuery("SELECT id, username, password_hash, rfid_uid FROM users WHERE rfid_uid = ?")
+      .execute(Tuple.of(rfidTag))
+      .map(rowSet -> rowSet.rowCount() == 0 ? Optional.empty() : Optional.of(mapRowToUser(rowSet.iterator().next())));
+  }
+
+  @Override
+  public Future<Void> updateRfidTag(UUID userId, String rfidTag) {
+    if (userId == null) {
+      return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
+    }
+
+    return pool.preparedQuery("UPDATE users SET rfid_uid = ? WHERE id = ?")
+      .execute(Tuple.of(rfidTag, userId))
+      .compose(rowSet -> {
+        if (rowSet.rowCount() == 0) {
+          return Future.failedFuture(new NoSuchElementException("No user with id " + userId));
+        }
+        return Future.succeededFuture();
+      });
+  }
+
   private User mapRowToUser(Row row) {
     UUID id = row.getUUID("id");
     String username = row.getString("username");
