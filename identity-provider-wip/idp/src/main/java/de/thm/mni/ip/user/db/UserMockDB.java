@@ -82,4 +82,46 @@ public class UserMockDB implements UserDB {
 
     return Future.succeededFuture(user);
   }
+
+  @Override
+  public Future<Optional<User>> findByRfidTag(String rfidTag) {
+    if (rfidTag == null) {
+      return Future.failedFuture(new IllegalArgumentException("RFID tag cannot be null"));
+    }
+    var user = users.values().stream()
+      .filter(u -> rfidTag.equals(u.getRfidTag()))
+      .findFirst();
+
+    return Future.succeededFuture(user);
+  }
+
+  @Override
+  public Future<Void> updateRfidTag(UUID userId, String rfidTag) {
+    if (userId == null) {
+      return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
+    }
+
+    var existingUser = users.get(userId);
+    if (existingUser == null) {
+      return Future.failedFuture(new IllegalArgumentException("User not found"));
+    }
+
+    if (rfidTag != null) {
+      var duplicate = users.values().stream()
+        .anyMatch(user -> rfidTag.equals(user.getRfidTag()) && !user.getId().equals(userId));
+      if (duplicate) {
+        return Future.failedFuture(new IllegalStateException("RFID already exists"));
+      }
+    }
+
+    var updatedUser = new User(
+      existingUser.getId(),
+      existingUser.getUsername(),
+      existingUser.getPasswordHash(),
+      rfidTag
+    );
+    users.put(userId, updatedUser);
+
+    return Future.succeededFuture();
+  }
 }
