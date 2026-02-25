@@ -86,7 +86,7 @@ public class IdentityProviderServer {
     // Auth api
     var authService = new AuthService(userDb);
     var tokenHandler = new TokenHandler(config.rsaKeyPair());
-    var authApi = new AuthApi(authService, tokenHandler);
+    var authApi = new AuthApi(authService, userService, tokenHandler);
     authApi.appendRouting(router, API_BASE_PATH);
 
     var httpServer = vertx
