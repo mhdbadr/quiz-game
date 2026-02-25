@@ -62,6 +62,23 @@ public interface UserDB {
   Future<Optional<User>> findByUsername(String username);
 
   /**
+   * Finds a user by their RFID tag.
+   *
+   * @param rfidTag The RFID tag of the user to find.
+   * @return An Optional containing the user if found, or empty if not found.
+   */
+  Future<Optional<User>> findByRfidTag(String rfidTag);
+
+  /**
+   * Updates only the RFID tag of an existing user.
+   *
+   * @param userId The ID of the user to update.
+   * @param rfidTag The new RFID tag. Use null to remove the RFID tag.
+   * @return A succeeded future when the RFID tag was updated.
+   */
+  Future<Void> updateRfidTag(UUID userId, String rfidTag);
+
+  /**
    * Deletes a user by their User object.
    *
    * @param user The user to delete.
