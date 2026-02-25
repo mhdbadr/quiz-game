@@ -1,6 +1,7 @@
 package de.thm.mni.ip.user.service;
 
 import de.thm.mni.ip.support.InMemoryUserDB;
+import de.thm.mni.ip.user.util.DuplicateRfidException;
 import de.thm.mni.ip.util.security.PasswordEncoder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UserServiceTest {
@@ -51,5 +53,43 @@ class UserServiceTest {
 
     assertTrue(result.failed());
     assertInstanceOf(IllegalArgumentException.class, result.cause());
+  }
+
+  @Test
+  void setRfidNormalizesTagAndStoresIt() {
+    var userId = UUID.randomUUID();
+    userService.create(userId, "alice", "Secret123!", null);
+
+    var result = userService.setRfid(userId, "04 9c 64 d2");
+
+    assertTrue(result.succeeded());
+    var stored = userDB.find(userId).result().orElseThrow();
+    assertEquals("04 9C 64 D2", stored.getRfidTag());
+  }
+
+  @Test
+  void setRfidFailsWhenTagAlreadyAssignedToAnotherUser() {
+    var firstUserId = UUID.randomUUID();
+    var secondUserId = UUID.randomUUID();
+    userService.create(firstUserId, "alice", "Secret123!", null);
+    userService.create(secondUserId, "bob", "Secret123!", null);
+    userService.setRfid(firstUserId, "AA BB CC DD");
+
+    var result = userService.setRfid(secondUserId, "AA BB CC DD");
+
+    assertTrue(result.failed());
+    assertInstanceOf(DuplicateRfidException.class, result.cause());
+  }
+
+  @Test
+  void clearRfidRemovesAssignedTag() {
+    var userId = UUID.randomUUID();
+    userService.create(userId, "alice", "Secret123!", "AA BB CC DD");
+
+    var result = userService.clearRfid(userId);
+
+    assertTrue(result.succeeded());
+    var stored = userDB.find(userId).result().orElseThrow();
+    assertNull(stored.getRfidTag());
   }
 }
