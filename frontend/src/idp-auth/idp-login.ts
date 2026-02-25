@@ -25,7 +25,7 @@ if (form && usernameInput && passwordInput && errorBox) {
       });
 
       sessionStorage.setItem(TOKEN_STORAGE_KEY, tokenResponse.token);
-      window.location.href = "../index.html";
+      window.location.href = "./profile-rfid.html";
     } catch (error) {
       errorBox.textContent = error instanceof Error ? error.message : "Login fehlgeschlagen";
       errorBox.classList.remove("d-none");

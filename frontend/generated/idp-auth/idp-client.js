@@ -1,5 +1,5 @@
-import { IDP_BASE_URL } from "./idp-config.js";
-const FALLBACK_IDP_BASE_URL = "http://localhost:8082/api/v1";
+import { DEFAULT_IDP_BASE_URL, IDP_BASE_URL } from "./idp-config.js";
+const FALLBACK_IDP_BASE_URL = DEFAULT_IDP_BASE_URL.replace(/\/+$/, "");
 async function extractServerMessage(response) {
     const body = (await response.text()).trim();
     if (!body) {
@@ -20,11 +20,22 @@ async function extractServerMessage(response) {
     }
     return body;
 }
+function isLikelyHtml(message) {
+    const normalized = message.trim().toLowerCase();
+    return normalized.startsWith("<!doctype html") || normalized.startsWith("<html");
+}
 function buildDefaultMessage(response) {
     return `${response.status} ${response.statusText} (${response.url})`;
 }
 async function toUserMessage(response, operation) {
-    const serverMessage = await extractServerMessage(response);
+    const rawServerMessage = await extractServerMessage(response);
+    const serverMessage = isLikelyHtml(rawServerMessage) ? "" : rawServerMessage;
+    if (response.status >= 500) {
+        return "Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.";
+    }
+    if ((operation === "login" || operation === "register" || operation === "me") && response.status === 404) {
+        return "Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.";
+    }
     if (operation === "login" && response.status === 401) {
         return "Benutzername oder Passwort ist falsch.";
     }
@@ -33,11 +44,28 @@ async function toUserMessage(response, operation) {
             return "Benutzername oder RFID ist bereits vergeben.";
         }
         if (response.status === 400) {
-            return serverMessage || "Bitte prüfe deine Eingaben.";
+            return serverMessage || "Bitte pruefe deine Eingaben.";
         }
     }
     if (operation === "me" && response.status === 401) {
-        return "Sitzung abgelaufen oder ungültig. Bitte neu einloggen.";
+        return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
+    }
+    if (operation === "rfid") {
+        if (response.status === 400) {
+            return serverMessage || "RFID-Format ist ungueltig.";
+        }
+        if (response.status === 401) {
+            return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
+        }
+        if (response.status === 404) {
+            if (serverMessage.toLowerCase().includes("user not found")) {
+                return "Benutzer wurde nicht gefunden.";
+            }
+            return "RFID-Funktion im Backend nicht verfuegbar. Bitte Backend neu starten.";
+        }
+        if (response.status === 409) {
+            return "Diese RFID ist bereits einem anderen Account zugeordnet.";
+        }
     }
     if (serverMessage.length > 0) {
         return serverMessage;
@@ -51,15 +79,29 @@ function resolveBaseUrls() {
     }
     return baseUrls;
 }
+async function isHtml404(response) {
+    if (response.status !== 404) {
+        return false;
+    }
+    const contentType = (response.headers.get("Content-Type") ?? "").toLowerCase();
+    if (contentType.includes("text/html")) {
+        return true;
+    }
+    const body = (await response.clone().text()).trim().toLowerCase();
+    return body.startsWith("<!doctype html") || body.startsWith("<html");
+}
 async function requestWithFallback(path, init) {
     let lastError = null;
-    for (const baseUrl of resolveBaseUrls()) {
+    const baseUrls = resolveBaseUrls();
+    for (let i = 0; i < baseUrls.length; i++) {
+        const baseUrl = baseUrls[i];
+        const hasNextBase = i < baseUrls.length - 1;
         try {
             const response = await fetch(`${baseUrl}${path}`, init);
-            if (response.status !== 404) {
-                return response;
+            if (hasNextBase && await isHtml404(response)) {
+                continue;
             }
-            lastError = new Error(buildDefaultMessage(response));
+            return response;
         }
         catch {
             lastError = new Error("Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.");
@@ -96,5 +138,29 @@ export async function fetchMe(token) {
         throw new Error(await toUserMessage(response, "me"));
     }
     return (await response.json());
+}
+export async function setMyRfid(token, rfidTag) {
+    const response = await requestWithFallback("/auth/me/rfid", {
+        method: "PUT",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ rfidTag }),
+    });
+    if (!response.ok) {
+        throw new Error(await toUserMessage(response, "rfid"));
+    }
+}
+export async function clearMyRfid(token) {
+    const response = await requestWithFallback("/auth/me/rfid", {
+        method: "DELETE",
+        headers: {
+            Authorization: `Bearer ${token}`,
+        },
+    });
+    if (!response.ok) {
+        throw new Error(await toUserMessage(response, "rfid"));
+    }
 }
 //# sourceMappingURL=idp-client.js.map

@@ -8,10 +8,14 @@ const togglePasswordButton = document.getElementById("togglePassword");
 const errorBox = document.getElementById("registerError");
 const successBox = document.getElementById("registerSuccess");
 function normalizeRfidTag(value) {
-    return value
+    const compact = value
         .trim()
-        .replace(/\s+/g, " ")
-        .toUpperCase();
+        .toUpperCase()
+        .replace(/[\s:-]+/g, "");
+    if (compact.length === 0) {
+        return "";
+    }
+    return compact.match(/.{1,2}/g)?.join(" ") ?? compact;
 }
 if (togglePasswordButton && passwordInput) {
     togglePasswordButton.addEventListener("click", () => {

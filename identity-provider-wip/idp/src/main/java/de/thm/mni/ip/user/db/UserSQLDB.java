@@ -70,10 +70,11 @@ public class UserSQLDB implements UserDB {
     return pool.preparedQuery("SELECT id, username, password_hash, rfid_uid FROM users WHERE id = ?")
             .execute(Tuple.of(id))
             .map(rowSet -> {
-              if (rowSet.rowCount() == 0) {
+              var iterator = rowSet.iterator();
+              if (!iterator.hasNext()) {
                 return Optional.empty();
               }
-              Row row = rowSet.iterator().next();
+              Row row = iterator.next();
               User user = mapRowToUser(row);
               return Optional.of(user);
             });
@@ -135,7 +136,13 @@ public class UserSQLDB implements UserDB {
 
     return pool.preparedQuery("SELECT id, username, password_hash, rfid_uid FROM users WHERE username = ?")
       .execute(Tuple.of(username))
-      .map(rowSet -> rowSet.rowCount() == 0 ? Optional.empty() : Optional.of(mapRowToUser(rowSet.iterator().next())));
+      .map(rowSet -> {
+        var iterator = rowSet.iterator();
+        if (!iterator.hasNext()) {
+          return Optional.empty();
+        }
+        return Optional.of(mapRowToUser(iterator.next()));
+      });
   }
 
   @Override
@@ -146,7 +153,13 @@ public class UserSQLDB implements UserDB {
 
     return pool.preparedQuery("SELECT id, username, password_hash, rfid_uid FROM users WHERE rfid_uid = ?")
       .execute(Tuple.of(rfidTag))
-      .map(rowSet -> rowSet.rowCount() == 0 ? Optional.empty() : Optional.of(mapRowToUser(rowSet.iterator().next())));
+      .map(rowSet -> {
+        var iterator = rowSet.iterator();
+        if (!iterator.hasNext()) {
+          return Optional.empty();
+        }
+        return Optional.of(mapRowToUser(iterator.next()));
+      });
   }
 
   @Override

@@ -19,7 +19,9 @@ import java.util.regex.Pattern;
  */
 public class UserService {
 
-  private static final Pattern RFID_PATTERN = Pattern.compile("^([0-9A-Fa-f]{2}([ :]))*[0-9A-Fa-f]{2}$");
+  private static final Pattern RFID_ALLOWED_CHARS = Pattern.compile("^[0-9A-Fa-f:\\-\\s]+$");
+  // DB column users.rfid_uid has VARCHAR(64). Canonical format stores pairs separated by spaces.
+  private static final int MAX_RFID_HEX_LENGTH = 42; // 21 bytes
 
   private final UserDB userDB;
 
@@ -52,11 +54,18 @@ public class UserService {
       return Future.failedFuture(new IllegalArgumentException("Password cannot be null or blank"));
     }
 
+    final String normalizedRfidTag;
+    try {
+      normalizedRfidTag = normalizeOptionalRfidTag(rfidTag);
+    } catch (IllegalArgumentException ex) {
+      return Future.failedFuture(ex);
+    }
+
     return userDB.create(new User(
       id,
       username,
       PasswordEncoder.encode(rawPassword),
-      rfidTag
+      normalizedRfidTag
     ));
   }
 
@@ -121,19 +130,18 @@ public class UserService {
       return Future.failedFuture(ex);
     }
 
-    return userDB.find(userId)
-      .compose(foundUser -> {
-        if (foundUser.isEmpty()) {
+    return userDB.findByRfidTag(normalizedRfidTag)
+      .compose(foundByRfid -> {
+        if (foundByRfid.isPresent() && !foundByRfid.get().getId().equals(userId)) {
+          return Future.failedFuture(new DuplicateRfidException("RFID already exists"));
+        }
+        return userDB.updateRfidTag(userId, normalizedRfidTag);
+      })
+      .recover(throwable -> {
+        if (throwable instanceof NoSuchElementException) {
           return Future.failedFuture(new NoSuchElementException("User not found"));
         }
-
-        return userDB.findByRfidTag(normalizedRfidTag)
-          .compose(foundByRfid -> {
-            if (foundByRfid.isPresent() && !foundByRfid.get().getId().equals(userId)) {
-              return Future.failedFuture(new DuplicateRfidException("RFID already exists"));
-            }
-            return userDB.updateRfidTag(userId, normalizedRfidTag);
-          });
+        return Future.failedFuture(throwable);
       });
   }
 
@@ -142,12 +150,12 @@ public class UserService {
       return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
     }
 
-    return userDB.find(userId)
-      .compose(foundUser -> {
-        if (foundUser.isEmpty()) {
+    return userDB.updateRfidTag(userId, null)
+      .recover(throwable -> {
+        if (throwable instanceof NoSuchElementException) {
           return Future.failedFuture(new NoSuchElementException("User not found"));
         }
-        return userDB.updateRfidTag(userId, null);
+        return Future.failedFuture(throwable);
       });
   }
 
@@ -156,17 +164,40 @@ public class UserService {
       throw new IllegalArgumentException("RFID cannot be null or blank");
     }
 
-    var normalized = rfidTag.trim()
-      .replaceAll("\\s+", " ")
-      .toUpperCase(Locale.ROOT);
-
-    if (normalized.length() > 64) {
-      throw new IllegalArgumentException("RFID is too long");
-    }
-    if (!RFID_PATTERN.matcher(normalized).matches()) {
+    var raw = rfidTag.trim();
+    if (!RFID_ALLOWED_CHARS.matcher(raw).matches()) {
       throw new IllegalArgumentException("RFID format is invalid");
     }
 
-    return normalized;
+    var compactHex = raw
+      .replaceAll("[\\s:-]+", "")
+      .toUpperCase(Locale.ROOT);
+
+    if (compactHex.isEmpty() || compactHex.length() % 2 != 0) {
+      throw new IllegalArgumentException("RFID format is invalid");
+    }
+
+    if (compactHex.length() > MAX_RFID_HEX_LENGTH) {
+      throw new IllegalArgumentException("RFID is too long");
+    }
+    if (!compactHex.matches("^[0-9A-F]+$")) {
+      throw new IllegalArgumentException("RFID format is invalid");
+    }
+
+    var canonical = new StringBuilder(compactHex.length() + (compactHex.length() / 2) - 1);
+    for (int i = 0; i < compactHex.length(); i += 2) {
+      if (i > 0) {
+        canonical.append(' ');
+      }
+      canonical.append(compactHex, i, i + 2);
+    }
+    return canonical.toString();
+  }
+
+  private String normalizeOptionalRfidTag(String rfidTag) {
+    if (rfidTag == null || rfidTag.isBlank()) {
+      return null;
+    }
+    return normalizeRfidTag(rfidTag);
   }
 }

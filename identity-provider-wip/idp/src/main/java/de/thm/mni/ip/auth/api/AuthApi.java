@@ -159,7 +159,7 @@ public class AuthApi {
       return;
     }
 
-    userService.setRfid(userId, request.rfidTag())
+    authService.setRfid(userId, request.rfidTag())
       .onSuccess(v -> rc.response().setStatusCode(204).end())
       .onFailure(throwable -> {
         if (throwable instanceof IllegalArgumentException) {
@@ -192,7 +192,7 @@ public class AuthApi {
       return;
     }
 
-    userService.clearRfid(userId)
+    authService.clearRfid(userId)
       .onSuccess(v -> rc.response().setStatusCode(204).end())
       .onFailure(throwable -> {
         if (throwable instanceof IllegalArgumentException) {

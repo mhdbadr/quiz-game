@@ -10,10 +10,16 @@ const errorBox = document.getElementById("registerError") as HTMLDivElement | nu
 const successBox = document.getElementById("registerSuccess") as HTMLDivElement | null;
 
 function normalizeRfidTag(value: string): string {
-  return value
+  const compact = value
     .trim()
-    .replace(/\s+/g, " ")
-    .toUpperCase();
+    .toUpperCase()
+    .replace(/[\s:-]+/g, "");
+
+  if (compact.length === 0) {
+    return "";
+  }
+
+  return compact.match(/.{1,2}/g)?.join(" ") ?? compact;
 }
 
 if (togglePasswordButton && passwordInput) {

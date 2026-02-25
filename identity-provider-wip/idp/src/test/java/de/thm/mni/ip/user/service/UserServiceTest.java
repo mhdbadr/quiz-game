@@ -40,6 +40,17 @@ class UserServiceTest {
   }
 
   @Test
+  void createNormalizesCompactRfidTag() {
+    var userId = UUID.randomUUID();
+
+    var result = userService.create(userId, "alice2", "Secret123!", "049c64d2");
+
+    assertTrue(result.succeeded());
+    var stored = userDB.findByUsername("alice2").result().orElseThrow();
+    assertEquals("04 9C 64 D2", stored.getRfidTag());
+  }
+
+  @Test
   void createFailsForBlankUsername() {
     var result = userService.create(UUID.randomUUID(), "   ", "Secret123!", null);
 
@@ -65,6 +76,29 @@ class UserServiceTest {
     assertTrue(result.succeeded());
     var stored = userDB.find(userId).result().orElseThrow();
     assertEquals("04 9C 64 D2", stored.getRfidTag());
+  }
+
+  @Test
+  void setRfidAcceptsDashSeparatedTagAndNormalizesIt() {
+    var userId = UUID.randomUUID();
+    userService.create(userId, "alice3", "Secret123!", null);
+
+    var result = userService.setRfid(userId, "04-9c-64-d2");
+
+    assertTrue(result.succeeded());
+    var stored = userDB.find(userId).result().orElseThrow();
+    assertEquals("04 9C 64 D2", stored.getRfidTag());
+  }
+
+  @Test
+  void setRfidFailsForOddNumberOfHexCharacters() {
+    var userId = UUID.randomUUID();
+    userService.create(userId, "alice4", "Secret123!", null);
+
+    var result = userService.setRfid(userId, "123");
+
+    assertTrue(result.failed());
+    assertInstanceOf(IllegalArgumentException.class, result.cause());
   }
 
   @Test

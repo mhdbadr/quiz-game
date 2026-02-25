@@ -1,7 +1,9 @@
-import { IDP_BASE_URL } from "./idp-config.js";
+import { DEFAULT_IDP_BASE_URL, IDP_BASE_URL } from "./idp-config.js";
 import type { LoginRequest, MeResponse, RegisterRequest, TokenResponse } from "./idp-types.js";
 
-const FALLBACK_IDP_BASE_URL = "http://localhost:8082/api/v1";
+const FALLBACK_IDP_BASE_URL = DEFAULT_IDP_BASE_URL.replace(/\/+$/, "");
+
+type Operation = "login" | "register" | "me" | "rfid";
 
 async function extractServerMessage(response: Response): Promise<string> {
   const body = (await response.text()).trim();
@@ -25,12 +27,26 @@ async function extractServerMessage(response: Response): Promise<string> {
   return body;
 }
 
+function isLikelyHtml(message: string): boolean {
+  const normalized = message.trim().toLowerCase();
+  return normalized.startsWith("<!doctype html") || normalized.startsWith("<html");
+}
+
 function buildDefaultMessage(response: Response): string {
   return `${response.status} ${response.statusText} (${response.url})`;
 }
 
-async function toUserMessage(response: Response, operation: "login" | "register" | "me"): Promise<string> {
-  const serverMessage = await extractServerMessage(response);
+async function toUserMessage(response: Response, operation: Operation): Promise<string> {
+  const rawServerMessage = await extractServerMessage(response);
+  const serverMessage = isLikelyHtml(rawServerMessage) ? "" : rawServerMessage;
+
+  if (response.status >= 500) {
+    return "Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.";
+  }
+
+  if ((operation === "login" || operation === "register" || operation === "me") && response.status === 404) {
+    return "Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.";
+  }
 
   if (operation === "login" && response.status === 401) {
     return "Benutzername oder Passwort ist falsch.";
@@ -41,12 +57,30 @@ async function toUserMessage(response: Response, operation: "login" | "register"
       return "Benutzername oder RFID ist bereits vergeben.";
     }
     if (response.status === 400) {
-      return serverMessage || "Bitte prüfe deine Eingaben.";
+      return serverMessage || "Bitte pruefe deine Eingaben.";
     }
   }
 
   if (operation === "me" && response.status === 401) {
-    return "Sitzung abgelaufen oder ungültig. Bitte neu einloggen.";
+    return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
+  }
+
+  if (operation === "rfid") {
+    if (response.status === 400) {
+      return serverMessage || "RFID-Format ist ungueltig.";
+    }
+    if (response.status === 401) {
+      return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
+    }
+    if (response.status === 404) {
+      if (serverMessage.toLowerCase().includes("user not found")) {
+        return "Benutzer wurde nicht gefunden.";
+      }
+      return "RFID-Funktion im Backend nicht verfuegbar. Bitte Backend neu starten.";
+    }
+    if (response.status === 409) {
+      return "Diese RFID ist bereits einem anderen Account zugeordnet.";
+    }
   }
 
   if (serverMessage.length > 0) {
@@ -64,16 +98,33 @@ function resolveBaseUrls(): string[] {
   return baseUrls;
 }
 
+async function isHtml404(response: Response): Promise<boolean> {
+  if (response.status !== 404) {
+    return false;
+  }
+
+  const contentType = (response.headers.get("Content-Type") ?? "").toLowerCase();
+  if (contentType.includes("text/html")) {
+    return true;
+  }
+
+  const body = (await response.clone().text()).trim().toLowerCase();
+  return body.startsWith("<!doctype html") || body.startsWith("<html");
+}
+
 async function requestWithFallback(path: string, init?: RequestInit): Promise<Response> {
   let lastError: Error | null = null;
+  const baseUrls = resolveBaseUrls();
 
-  for (const baseUrl of resolveBaseUrls()) {
+  for (let i = 0; i < baseUrls.length; i++) {
+    const baseUrl = baseUrls[i];
+    const hasNextBase = i < baseUrls.length - 1;
     try {
       const response = await fetch(`${baseUrl}${path}`, init);
-      if (response.status !== 404) {
-        return response;
+      if (hasNextBase && await isHtml404(response)) {
+        continue;
       }
-      lastError = new Error(buildDefaultMessage(response));
+      return response;
     } catch {
       lastError = new Error("Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.");
     }
@@ -118,4 +169,32 @@ export async function fetchMe(token: string): Promise<MeResponse> {
   }
 
   return (await response.json()) as MeResponse;
+}
+
+export async function setMyRfid(token: string, rfidTag: string): Promise<void> {
+  const response = await requestWithFallback("/auth/me/rfid", {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ rfidTag }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await toUserMessage(response, "rfid"));
+  }
+}
+
+export async function clearMyRfid(token: string): Promise<void> {
+  const response = await requestWithFallback("/auth/me/rfid", {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(await toUserMessage(response, "rfid"));
+  }
 }
