@@ -74,8 +74,8 @@ async function requestWithFallback(path: string, init?: RequestInit): Promise<Re
         return response;
       }
       lastError = new Error(buildDefaultMessage(response));
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error("Network error");
+    } catch {
+      lastError = new Error("Der Dienst ist aktuell nicht erreichbar. Bitte versuchen Sie es später erneut.");
     }
   }
 
