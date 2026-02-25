@@ -119,4 +119,54 @@ public class InMemoryUserDB implements UserDB {
     }
     return Future.succeededFuture(Optional.ofNullable(usersById.get(userId)));
   }
+
+  @Override
+  public Future<Optional<User>> findByRfidTag(String rfidTag) {
+    if (rfidTag == null) {
+      return Future.failedFuture(new IllegalArgumentException("RFID tag cannot be null"));
+    }
+    var userId = idByRfid.get(rfidTag);
+    if (userId == null) {
+      return Future.succeededFuture(Optional.empty());
+    }
+    return Future.succeededFuture(Optional.ofNullable(usersById.get(userId)));
+  }
+
+  @Override
+  public Future<Void> updateRfidTag(UUID userId, String rfidTag) {
+    if (userId == null) {
+      return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
+    }
+
+    var existing = usersById.get(userId);
+    if (existing == null) {
+      return Future.failedFuture(new NoSuchElementException("User not found"));
+    }
+
+    if (rfidTag != null) {
+      var existingByRfid = idByRfid.get(rfidTag);
+      if (existingByRfid != null && !existingByRfid.equals(userId)) {
+        return Future.failedFuture(new IllegalStateException("RFID already exists"));
+      }
+    }
+
+    if (existing.getRfidTag() != null) {
+      idByRfid.remove(existing.getRfidTag());
+    }
+    if (rfidTag != null) {
+      idByRfid.put(rfidTag, userId);
+    }
+
+    usersById.put(
+      userId,
+      new User(
+        existing.getId(),
+        existing.getUsername(),
+        existing.getPasswordHash(),
+        rfidTag
+      )
+    );
+
+    return Future.succeededFuture();
+  }
 }
