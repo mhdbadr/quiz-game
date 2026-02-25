@@ -2,18 +2,24 @@ package de.thm.mni.ip.user.service;
 
 import de.thm.mni.ip.user.db.UserDB;
 import de.thm.mni.ip.user.model.User;
+import de.thm.mni.ip.user.util.DuplicateRfidException;
 import de.thm.mni.ip.util.security.PasswordEncoder;
 import io.vertx.core.Future;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Service for managing users.
  * Provides methods to create, retrieve, update, and delete users.
  */
 public class UserService {
+
+  private static final Pattern RFID_PATTERN = Pattern.compile("^([0-9A-Fa-f]{2}([ :]))*[0-9A-Fa-f]{2}$");
 
   private final UserDB userDB;
 
@@ -101,5 +107,66 @@ public class UserService {
       return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
     }
     return userDB.delete(userId);
+  }
+
+  public Future<Void> setRfid(UUID userId, String rfidTag) {
+    if (userId == null) {
+      return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
+    }
+
+    final String normalizedRfidTag;
+    try {
+      normalizedRfidTag = normalizeRfidTag(rfidTag);
+    } catch (IllegalArgumentException ex) {
+      return Future.failedFuture(ex);
+    }
+
+    return userDB.find(userId)
+      .compose(foundUser -> {
+        if (foundUser.isEmpty()) {
+          return Future.failedFuture(new NoSuchElementException("User not found"));
+        }
+
+        return userDB.findByRfidTag(normalizedRfidTag)
+          .compose(foundByRfid -> {
+            if (foundByRfid.isPresent() && !foundByRfid.get().getId().equals(userId)) {
+              return Future.failedFuture(new DuplicateRfidException("RFID already exists"));
+            }
+            return userDB.updateRfidTag(userId, normalizedRfidTag);
+          });
+      });
+  }
+
+  public Future<Void> clearRfid(UUID userId) {
+    if (userId == null) {
+      return Future.failedFuture(new IllegalArgumentException("ID cannot be null"));
+    }
+
+    return userDB.find(userId)
+      .compose(foundUser -> {
+        if (foundUser.isEmpty()) {
+          return Future.failedFuture(new NoSuchElementException("User not found"));
+        }
+        return userDB.updateRfidTag(userId, null);
+      });
+  }
+
+  private String normalizeRfidTag(String rfidTag) {
+    if (rfidTag == null || rfidTag.isBlank()) {
+      throw new IllegalArgumentException("RFID cannot be null or blank");
+    }
+
+    var normalized = rfidTag.trim()
+      .replaceAll("\\s+", " ")
+      .toUpperCase(Locale.ROOT);
+
+    if (normalized.length() > 64) {
+      throw new IllegalArgumentException("RFID is too long");
+    }
+    if (!RFID_PATTERN.matcher(normalized).matches()) {
+      throw new IllegalArgumentException("RFID format is invalid");
+    }
+
+    return normalized;
   }
 }
