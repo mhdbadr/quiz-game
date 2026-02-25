@@ -73,12 +73,13 @@
                                     class="form-control"
                                     id="rfidTag"
                                     name="rfidTag"
-                                    placeholder="z. B. 04 9C 64 D2 45 2B 80"
+                                    placeholder="z. B. 049C64D2 oder 04:9C:64:D2"
                                     autocomplete="off"
-                                    maxlength="32"
-                                    pattern="^([0-9A-Fa-f]{2}([ :]))*[0-9A-Fa-f]{2}$"
+                                    maxlength="64"
+                                    pattern="^[0-9A-Fa-f]{2}([\s:-]?[0-9A-Fa-f]{2})*$"
                             />
 
+                            <div class="form-text">Erlaubt sind z. B. 049C64D2, 04:9C:64:D2 oder 04 9C 64 D2.</div>
                             <div class="invalid-feedback">
                                 RFID-Format ist ungültig.
                             </div>
