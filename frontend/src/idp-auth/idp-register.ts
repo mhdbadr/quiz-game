@@ -6,8 +6,12 @@ const rfidInput = document.getElementById("rfidTag") as HTMLInputElement | null;
 const passwordInput = document.getElementById("password") as HTMLInputElement | null;
 const passwordRepeatInput = document.getElementById("passwordRepeat") as HTMLInputElement | null;
 const togglePasswordButton = document.getElementById("togglePassword") as HTMLButtonElement | null;
+const submitButton = document.getElementById("registerSubmitButton") as HTMLButtonElement | null;
 const errorBox = document.getElementById("registerError") as HTMLDivElement | null;
 const successBox = document.getElementById("registerSuccess") as HTMLDivElement | null;
+
+let isSubmitting = false;
+const defaultSubmitButtonHtml = submitButton?.innerHTML ?? "Registrieren";
 
 function normalizeRfidTag(value: string): string {
   const compact = value
@@ -20,6 +24,17 @@ function normalizeRfidTag(value: string): string {
   }
 
   return compact.match(/.{1,2}/g)?.join(" ") ?? compact;
+}
+
+function setSubmittingState(submitting: boolean): void {
+  if (!submitButton) {
+    return;
+  }
+
+  submitButton.disabled = submitting;
+  submitButton.innerHTML = submitting
+    ? '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Registrierung läuft...'
+    : defaultSubmitButtonHtml;
 }
 
 if (togglePasswordButton && passwordInput) {
@@ -36,10 +51,15 @@ if (
   passwordInput &&
   passwordRepeatInput &&
   errorBox &&
-  successBox
+  successBox &&
+  submitButton
 ) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+
+    if (isSubmitting) {
+      return;
+    }
 
     errorBox.classList.add("d-none");
     errorBox.textContent = "";
@@ -53,6 +73,9 @@ if (
       form.classList.add("was-validated");
       return;
     }
+
+    isSubmitting = true;
+    setSubmittingState(true);
 
     try {
       const normalizedRfid = normalizeRfidTag(rfidInput.value);
@@ -73,6 +96,8 @@ if (
     } catch (error) {
       errorBox.textContent = error instanceof Error ? error.message : "Registrierung fehlgeschlagen";
       errorBox.classList.remove("d-none");
+      isSubmitting = false;
+      setSubmittingState(false);
     }
   });
 }
