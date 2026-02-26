@@ -63,6 +63,7 @@ if (
         rfidTag: normalizedRfid.length > 0 ? normalizedRfid : undefined,
       });
 
+      form.classList.add("d-none");
       successBox.textContent = "Registrierung erfolgreich. Weiterleitung zum Login in 3 Sekunden...";
       successBox.classList.remove("d-none");
 
