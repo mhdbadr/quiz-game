@@ -1,5 +1,111 @@
 package com.example.player;
 
+import com.example.player.dto.BindControllerRequest;
+import com.example.player.model.ConnectionStatus;
+import com.example.player.model.ControllerInfo;
+import com.example.player.model.ControllerType;
+import com.example.player.model.PlayerBinding;
+
+import java.util.List;
+
 public class PlayerService {
 
+    private static final int MAX_ACTIVE_PLAYERS = 99;
+
+    private final PlayerRepository playerRepository;
+
+    public PlayerService() {
+        this(new PlayerRepository());
+    }
+
+    public PlayerService(PlayerRepository playerRepository) {
+        this.playerRepository = playerRepository;
+    }
+
+    public ControllerInfo registerController(String controllerId, String controllerTypeRaw) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        var controllerType = ControllerType.from(controllerTypeRaw);
+
+        return playerRepository.upsertController(normalizedControllerId, controllerType);
+    }
+
+    public List<ControllerInfo> getAvailableControllers() {
+        return playerRepository.getAvailableControllers();
+    }
+
+    public PlayerBinding bindController(BindControllerRequest request) {
+        if (request == null) {
+            throw new BadRequestException("Request body is required");
+        }
+
+        var userId = requireNonBlank(request.getUserId(), "userId is required");
+        var username = requireNonBlank(request.getUsername(), "username is required");
+        var controllerId = requireNonBlank(request.getControllerId(), "controllerId is required");
+        var requestedType = ControllerType.from(request.getControllerType());
+
+        if (playerRepository.getBindingByUserId(userId).isPresent()) {
+            throw new ConflictException("User is already bound to a controller");
+        }
+
+        if (playerRepository.getBoundPlayerCount() >= MAX_ACTIVE_PLAYERS) {
+            throw new CapacityExceededException("Maximum number of active players reached");
+        }
+
+        var controller = playerRepository.getControllerById(controllerId)
+            .orElseThrow(() -> new NotFoundException("Controller not found"));
+
+        if (controller.getControllerType() != requestedType) {
+            throw new ConflictException("Controller type mismatch");
+        }
+
+        if (controller.getStatus() != ConnectionStatus.CONNECTED) {
+            throw new ConflictException("Controller is disconnected");
+        }
+
+        if (playerRepository.getBindingByControllerId(controllerId).isPresent()) {
+            throw new ConflictException("Controller is already bound");
+        }
+
+        request.setUserId(userId);
+        request.setUsername(username);
+        request.setControllerId(controllerId);
+        request.setControllerType(requestedType.name());
+
+        return playerRepository.bindController(request, controller);
+    }
+
+    public List<PlayerBinding> getLobbyPlayers() {
+        return playerRepository.getAllBindings();
+    }
+
+    private String requireNonBlank(String value, String message) {
+        if (value == null || value.isBlank()) {
+            throw new BadRequestException(message);
+        }
+        return value.trim();
+    }
+
+    public static class BadRequestException extends RuntimeException {
+        public BadRequestException(String message) {
+            super(message);
+        }
+    }
+
+    public static class NotFoundException extends RuntimeException {
+        public NotFoundException(String message) {
+            super(message);
+        }
+    }
+
+    public static class ConflictException extends RuntimeException {
+        public ConflictException(String message) {
+            super(message);
+        }
+    }
+
+    public static class CapacityExceededException extends RuntimeException {
+        public CapacityExceededException(String message) {
+            super(message);
+        }
+    }
 }
