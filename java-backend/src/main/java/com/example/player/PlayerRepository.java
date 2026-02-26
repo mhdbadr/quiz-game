@@ -1,5 +1,121 @@
 package com.example.player;
 
+import com.example.player.dto.BindControllerRequest;
+import com.example.player.model.ConnectionStatus;
+import com.example.player.model.ControllerInfo;
+import com.example.player.model.ControllerType;
+import com.example.player.model.PlayerBinding;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
 public class PlayerRepository {
 
+    private final Map<String, ControllerInfo> controllersById = new ConcurrentHashMap<>();
+    private final Map<String, PlayerBinding> bindingsByUserId = new ConcurrentHashMap<>();
+    private final Map<String, String> userIdByControllerId = new ConcurrentHashMap<>();
+
+    public ControllerInfo upsertController(String controllerId, ControllerType controllerType) {
+        return controllersById.compute(controllerId, (id, existing) -> {
+            if (existing == null) {
+                return new ControllerInfo(controllerId, controllerType);
+            }
+            existing.markConnected();
+            return existing;
+        });
+    }
+
+    public Optional<ControllerInfo> getControllerById(String controllerId) {
+        return Optional.ofNullable(controllersById.get(controllerId));
+    }
+
+    public List<ControllerInfo> getAvailableControllers() {
+        var controllers = new ArrayList<ControllerInfo>();
+        for (var controller : controllersById.values()) {
+            if (controller.isAvailable()) {
+                controllers.add(controller);
+            }
+        }
+        controllers.sort(Comparator.comparing(ControllerInfo::getControllerId));
+        return controllers;
+    }
+
+    public Optional<PlayerBinding> getBindingByUserId(String userId) {
+        return Optional.ofNullable(bindingsByUserId.get(userId));
+    }
+
+    public Optional<PlayerBinding> getBindingByControllerId(String controllerId) {
+        var userId = userIdByControllerId.get(controllerId);
+        if (userId == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(bindingsByUserId.get(userId));
+    }
+
+    public List<PlayerBinding> getAllBindings() {
+        var bindings = new ArrayList<>(bindingsByUserId.values());
+        bindings.sort(Comparator.comparing(PlayerBinding::getJoinedAt));
+        return bindings;
+    }
+
+    public int getBoundPlayerCount() {
+        return bindingsByUserId.size();
+    }
+
+    public synchronized PlayerBinding bindController(BindControllerRequest request, ControllerInfo controller) {
+        var binding = new PlayerBinding(
+            request.getUserId(),
+            request.getUsername(),
+            controller.getControllerId(),
+            controller.getControllerType(),
+            Instant.now()
+        );
+
+        bindingsByUserId.put(request.getUserId(), binding);
+        userIdByControllerId.put(controller.getControllerId(), request.getUserId());
+        controller.bindToUser(request.getUserId());
+        controller.markConnected();
+
+        return binding;
+    }
+
+    public synchronized void unbindByUserId(String userId) {
+        var binding = bindingsByUserId.remove(userId);
+        if (binding == null) {
+            return;
+        }
+
+        userIdByControllerId.remove(binding.getControllerId());
+        var controller = controllersById.get(binding.getControllerId());
+        if (controller != null) {
+            controller.unbind();
+        }
+    }
+
+    public void updateControllerStatus(String controllerId, ConnectionStatus status) {
+        var controller = controllersById.get(controllerId);
+        if (controller == null) {
+            return;
+        }
+
+        if (status == ConnectionStatus.CONNECTED) {
+            controller.markConnected();
+            var binding = getBindingByControllerId(controllerId).orElse(null);
+            if (binding != null) {
+                binding.setConnected(true);
+            }
+            return;
+        }
+
+        controller.markDisconnected();
+        var binding = getBindingByControllerId(controllerId).orElse(null);
+        if (binding != null) {
+            binding.setConnected(false);
+        }
+    }
 }
