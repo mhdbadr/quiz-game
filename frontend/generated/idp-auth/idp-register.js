@@ -49,11 +49,11 @@ if (form &&
                 password: passwordInput.value,
                 rfidTag: normalizedRfid.length > 0 ? normalizedRfid : undefined,
             });
-            successBox.textContent = "Registrierung erfolgreich. Weiterleitung zum Login...";
+            successBox.textContent = "Registrierung erfolgreich. Weiterleitung zum Login in 3 Sekunden...";
             successBox.classList.remove("d-none");
             setTimeout(() => {
                 window.location.href = "./login.html";
-            }, 1000);
+            }, 3000);
         }
         catch (error) {
             errorBox.textContent = error instanceof Error ? error.message : "Registrierung fehlgeschlagen";
