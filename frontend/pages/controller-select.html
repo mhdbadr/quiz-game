@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="idp-base-url" content="/idp-api/api/v1" />
+    <title>Quiz-Game | Controller wählen</title>
+
+    <link rel="stylesheet" href="../node_modules/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="../node_modules/@fortawesome/fontawesome-free/css/all.min.css" />
+
+    <style>
+        .btn-action {
+            min-height: 48px;
+            border-radius: 0.65rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        .controller-item {
+            cursor: pointer;
+            border-radius: 0.65rem;
+            transition: all 0.15s ease;
+        }
+
+        .controller-item:hover {
+            border-color: #198754;
+            background: #f6fff9;
+        }
+
+        .controller-item.active {
+            border-color: #198754;
+            box-shadow: 0 0 0 0.2rem rgba(25, 135, 84, 0.15);
+            background: #f2fff7;
+        }
+    </style>
+</head>
+<body class="bg-light">
+
+<main class="container min-vh-100 d-flex align-items-center justify-content-center py-4">
+    <div class="row w-100 justify-content-center">
+        <div class="col-12 col-sm-11 col-md-9 col-lg-7 col-xl-6">
+
+            <div class="card shadow-sm border-0">
+                <div class="bg-success rounded-top" style="height: 8px;"></div>
+
+                <div class="card-body p-4">
+                    <div class="text-center mb-4">
+                        <div class="mb-2">
+                            <i class="fa-solid fa-gamepad text-success fs-2"></i>
+                        </div>
+                        <h1 class="h3 mb-1">Controller auswählen</h1>
+                        <p class="text-muted mb-0">Angemeldet als <strong id="profileUsername">-</strong></p>
+                    </div>
+
+                    <div id="controllerError" class="alert alert-danger d-none" role="alert"></div>
+                    <div id="controllerSuccess" class="alert alert-success d-none" role="alert"></div>
+
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h2 class="h6 mb-0">Verfügbare Controller</h2>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="refreshControllersButton">
+                            <i class="fa-solid fa-rotate-right me-1"></i>Aktualisieren
+                        </button>
+                    </div>
+
+                    <div id="loadingState" class="text-muted small mb-2">Controller werden geladen...</div>
+                    <div id="emptyState" class="alert alert-warning d-none" role="alert">
+                        Aktuell sind keine freien Controller verfügbar.
+                    </div>
+
+                    <div id="controllersList" class="list-group mb-3"></div>
+
+                    <div class="p-3 rounded border bg-body-tertiary mb-3">
+                        <div class="small text-muted mb-1">Ausgewählter Controller</div>
+                        <div id="selectedControllerText" class="fw-semibold">Noch keiner ausgewählt</div>
+                    </div>
+
+                    <div class="row g-2">
+                        <div class="col-12 col-sm-6">
+                            <button type="button" class="btn btn-success w-100 fw-semibold btn-action" id="bindControllerButton" disabled>
+                                <i class="fa-solid fa-link me-2"></i>Controller binden
+                            </button>
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <a href="./profile-rfid.html" class="btn btn-outline-secondary w-100 fw-semibold btn-action">
+                                <i class="fa-solid fa-arrow-left me-2"></i>Zurück
+                            </a>
+                        </div>
+                    </div>
+
+                    <hr class="my-4" />
+
+                    <div class="small text-muted">
+                        Nach erfolgreichem Binden giltst du als gejoint und bist bereit für die Lobby.
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</main>
+
+<script type="module" src="../generated/idp-auth/idp-controller-select.js"></script>
+
+</body>
+</html>
