@@ -5,8 +5,11 @@ const rfidInput = document.getElementById("rfidTag");
 const passwordInput = document.getElementById("password");
 const passwordRepeatInput = document.getElementById("passwordRepeat");
 const togglePasswordButton = document.getElementById("togglePassword");
+const submitButton = document.getElementById("registerSubmitButton");
 const errorBox = document.getElementById("registerError");
 const successBox = document.getElementById("registerSuccess");
+let isSubmitting = false;
+const defaultSubmitButtonHtml = submitButton?.innerHTML ?? "Registrieren";
 function normalizeRfidTag(value) {
     const compact = value
         .trim()
@@ -16,6 +19,15 @@ function normalizeRfidTag(value) {
         return "";
     }
     return compact.match(/.{1,2}/g)?.join(" ") ?? compact;
+}
+function setSubmittingState(submitting) {
+    if (!submitButton) {
+        return;
+    }
+    submitButton.disabled = submitting;
+    submitButton.innerHTML = submitting
+        ? '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Registrierung läuft...'
+        : defaultSubmitButtonHtml;
 }
 if (togglePasswordButton && passwordInput) {
     togglePasswordButton.addEventListener("click", () => {
@@ -29,9 +41,13 @@ if (form &&
     passwordInput &&
     passwordRepeatInput &&
     errorBox &&
-    successBox) {
+    successBox &&
+    submitButton) {
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (isSubmitting) {
+            return;
+        }
         errorBox.classList.add("d-none");
         errorBox.textContent = "";
         successBox.classList.add("d-none");
@@ -42,6 +58,8 @@ if (form &&
             form.classList.add("was-validated");
             return;
         }
+        isSubmitting = true;
+        setSubmittingState(true);
         try {
             const normalizedRfid = normalizeRfidTag(rfidInput.value);
             await registerUser({
@@ -59,6 +77,8 @@ if (form &&
         catch (error) {
             errorBox.textContent = error instanceof Error ? error.message : "Registrierung fehlgeschlagen";
             errorBox.classList.remove("d-none");
+            isSubmitting = false;
+            setSubmittingState(false);
         }
     });
 }
