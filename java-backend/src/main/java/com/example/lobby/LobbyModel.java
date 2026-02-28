@@ -211,4 +211,37 @@ public class LobbyModel {
                 .put("canStart", canStart());
     }
 
+    // get the current game configuration as a JSON object
+    private JsonObject currentConfig() {
+        return new JsonObject()
+                .put("questionCount", questionCount)
+                .put("categories", new JsonArray(new ArrayList<>(categories)))
+                .put("difficulties", new JsonArray(new ArrayList<>(difficulties)));
+    }
+
+    // check if the game can be started based on the current state of the lobby
+    private boolean canStart() {
+        if (playersById.isEmpty()) { return false; }
+        return playersById.values().stream().anyMatch(player -> player.getBoolean("ready", false));
+    }
+
+    // get the required player information by ID
+    private JsonObject getRequiredPlayer(String playerId) {
+        if (playerId == null || playerId.isBlank()) {
+            throw new IllegalArgumentException("playerId fehlt.");
+        }
+        JsonObject player = playersById.get(playerId);
+        if (player == null) {
+            throw new IllegalArgumentException("Spieler nicht gefunden.");
+        }
+        return player;
+    }
+
+    // normalize the requested player name
+    private String normalizeName(String requestedName) {
+        if (requestedName == null || requestedName.isBlank()) {
+            return "Gast" + playerCounter.get();
+        }
+        return requestedName.trim();
+    }
 }
