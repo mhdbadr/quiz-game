@@ -10,6 +10,7 @@ public class LobbyController implements HttpController {
 
     public LobbyController(Vertx vertx) {
         this.dbHandler = new LobbyDbHandler();
+
     }
 
     @Override
