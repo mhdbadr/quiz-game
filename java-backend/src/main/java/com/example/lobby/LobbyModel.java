@@ -107,6 +107,50 @@ public class LobbyModel {
         return player.copy();
     }
 
+    // method to update the game configuration based on the provided JSON object
+    public synchronized JsonObject updateConfig(JsonObject config) {
+        // Update the question count
+        Integer requestedQuestionCount = config.getInteger("questionCount");
+        if (requestedQuestionCount != null) {
+            if (requestedQuestionCount != 5 && requestedQuestionCount != 10 && requestedQuestionCount != 20) {
+                throw new IllegalArgumentException("questionCount muss 5, 10 oder 20 sein.");
+            }
+            questionCount = requestedQuestionCount;
+        }
+
+        // Update the categories
+        JsonArray requestedCategories = config.getJsonArray("categories");
+        if (requestedCategories != null) {
+            Set<String> nextCategories = new LinkedHashSet<>();
+            for (Object entry : requestedCategories) {
+                if (entry instanceof String str && !str.isBlank()) {
+                    nextCategories.add(str.trim());
+                }
+            }
+            if (nextCategories.isEmpty()) {
+                throw new IllegalArgumentException("Mindestens eine Kategorie muss ausgewaehlt sein.");
+            }
+            categories = nextCategories;
+        }
+
+        // Update the difficulties
+        JsonArray requestedDifficulties = config.getJsonArray("difficulties");
+        if (requestedDifficulties != null) {
+            // Create a new set to hold the next difficulties
+            Set<String> nextDifficulties = new LinkedHashSet<>();
+            for (Object entry : requestedDifficulties) {
+                if (entry instanceof String str && !str.isBlank()) {
+                    nextDifficulties.add(str.trim());
+                }
+            }
+            if (nextDifficulties.isEmpty()) {
+                throw new IllegalArgumentException("Mindestens ein Schwierigkeitsgrad muss ausgewaehlt sein.");
+            }
+            difficulties = nextDifficulties;
+        }
+
+        return currentConfig();
+    }
 
     // startGame method to start the game if conditions are met
     public synchronized JsonObject startGame() {
@@ -128,5 +172,43 @@ public class LobbyModel {
                 .put("questionCount", questionCount);
     }
 
+    // method to get the current configuration of the game
+    public synchronized JsonObject currentState(String requestedPlayerId) {
+        JsonArray players = new JsonArray();
+        // Add a copy of each player's information to the players array
+        playersById.values().forEach(player -> players.add(player.copy()));
+
+        JsonArray controllers = new JsonArray();
+        // Add information about each available controller and its assigned player
+        for (String controllerId : availableControllers) {
+            String playerId = controllerAssignments.get(controllerId);
+            JsonObject controller = new JsonObject()
+                    .put("id", controllerId)
+                    .put("assignedPlayerId", playerId);
+
+            if (playerId != null) {
+                JsonObject assigned = playersById.get(playerId);
+                controller.put("assignedPlayerName", assigned.getString("name"));
+            }
+
+            controllers.add(controller);
+        }
+        // Determine the information for the requesting player
+        JsonObject me = null;
+        if (requestedPlayerId != null && !requestedPlayerId.isBlank()) {
+            JsonObject player = playersById.get(requestedPlayerId);
+            if (player != null) {
+                me = player.copy();
+            }
+        }
+
+        return new JsonObject()
+                .put("started", started)
+                .put("config", currentConfig())
+                .put("players", players)
+                .put("controllers", controllers)
+                .put("me", me)
+                .put("canStart", canStart());
+    }
 
 }
