@@ -10,7 +10,6 @@ public class LobbyController implements HttpController {
 
     public LobbyController(Vertx vertx) {
         this.dbHandler = new LobbyDbHandler();
-
     }
 
     @Override
@@ -25,5 +24,8 @@ public class LobbyController implements HttpController {
         router.post("/api/lobby/join").handler(dbHandler::handleJoinPlayerInDb);
         // toggle ready status
         router.post("/api/lobby/toggle-ready").handler(dbHandler::handleToggleReadyInDb);
+        // update config and start the game
+        router.post("/api/lobby/config").handler(dbHandler::handleConfigUpdateInDb);
+        router.post("/api/lobby/start").handler(dbHandler::handleStartInDb);
     }
 }
