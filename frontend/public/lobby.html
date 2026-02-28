@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quiz Game - Lobby</title>
+    <link rel="stylesheet" href="../style/lobby.css" />
+</head>
+
+<body>
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="brand">
+            <div class="mark">Q</div>
+            <div class="brand-title">
+                <strong>Quiz Game</strong>
+            </div>
+        </div>
+
+        <nav class="nav" aria-label="Navigation">
+            <button class="tab" id="dasboardBtn">Dashboard</button>
+            <button class="tab active" id="lobbyBtn">Lobby</button>
+            <button class="tab" id="highscoresBtn">Highscores</button>
+        </nav>
+
+        <div class="userbar">
+            <div class="chip">
+                <span class="dot"></span>
+                <span id="meLabel"><b>-</b></span>
+            </div>
+            <button class="btn" id="logoutBtn">Logout</button>
+        </div>
+    </div>
+</header>
+
+<div class="wrap">
+    <div>
+        <div class="card">
+            <div class="card-h">Lobby</div>
+            <div class="card-b">
+                <div class="main">
+
+                    <div class="panel">
+                        <div class="section-title">Spiel-Konfiguration</div>
+
+                        <div class="sp-8"></div>
+                        <div class="section-title">Spielmodus</div>
+                        <div class="mode-row" id="modeRow">
+                            <div class="pill active" data-mode="5">5 Fragen</div>
+                            <div class="pill" data-mode="10">10 Fragen</div>
+                            <div class="pill" data-mode="20">20 Fragen</div>
+                        </div>
+
+                        <div class="sp-14"></div>
+                        <div class="section-title">Kategorien (leicht, mittel, schwer)</div>
+                        <div class="checklist" id="categoryList">
+                            <div class="muted">Kategorien werden geladen...</div>
+                        </div>
+
+                        <div class="sp-14"></div>
+                        <div class="section-title">Schwierigkeiten</div>
+                        <div class="checklist" id="difficultyList">
+                            <label class="check"><input type="checkbox" value="easy" checked /> Leicht</label>
+                            <label class="check"><input type="checkbox" value="medium" checked /> Mittel</label>
+                            <label class="check"><input type="checkbox" value="hard" /> Schwer</label>
+                        </div>
+
+                        <div class="sp-14"></div>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                            <button class="btn primary" id="startGameBtn">Spiel starten</button>
+                            <button class="btn ghost" id="refreshLobbyBtn">Refresh</button>
+                        </div>
+
+                        <div class="sp-12"></div>
+                        <div class="tiny" id="lobbyStatus">Lobby: -</div>
+                    </div>
+
+                    <div class="panel">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                            <div class="section-title" style="margin:0;">Aktive Spieler</div>
+                            <button class="btn" id="toggleReadyBtn">Ready / Not Ready</button>
+                        </div>
+
+                        <div class="sp-12"></div>
+                        <div class="players" id="playerList"></div>
+                        <div class="sp-12"></div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<script type="module" src="../src/lobby.js"></script>
+</body>
+</html>
