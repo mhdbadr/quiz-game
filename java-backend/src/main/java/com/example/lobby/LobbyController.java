@@ -40,6 +40,10 @@ public class LobbyController implements HttpController {
         router.get("/api/lobby/players").handler(this::handlePlayersFromDb);
         // Register the route for joining a player to the lobby
         router.post("/api/lobby/players/join").handler(this::handleJoinPlayerInDb);
+        // Register the route for toggling a player's ready status in the lobby
+        router.post("/api/lobby/players/toggle-ready").handler(this::handleToggleReadyInDb);
+
+
 
 
 
@@ -165,6 +169,48 @@ public class LobbyController implements HttpController {
                                     .put("message", "Spieler in Lobby registriert.")
                                     .put("sessionId", sessionAr.result())
                                     .put("userId", userAr.result()));
+                        });
+            });
+        });
+    }
+
+    // Handler method to toggle a player's ready status in the lobby
+    private void handleToggleReadyInDb(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+
+        String username = body.getString("username");
+        if (username == null || username.isBlank()) {
+            respondError(ctx, 400, "username fehlt.");
+            return;
+        }
+
+        findUserId(username.trim(), userRes -> {
+            if (userRes.failed() || userRes.result() == null) {
+                respondError(ctx, 404, "Spieler nicht gefunden.");
+                return;
+            }
+
+            findOrCreateLobbySession(sessionRes -> {
+                if (sessionRes.failed()) {
+                    respondError(ctx, 500, "Lobby-Session konnte nicht ermittelt werden.");
+                    return;
+                }
+
+                String sql = """
+                        UPDATE game_session_players
+                        SET is_ready = CASE WHEN is_ready = 1 THEN 0 ELSE 1 END
+                        WHERE game_session_id = ? AND user_id = ?
+                        """;
+
+                jdbcPool.preparedQuery(sql)
+                        .execute(Tuple.of(sessionRes.result(), userRes.result()), updateRes -> {
+                            if (updateRes.failed()) {
+                                respondError(ctx, 500, "Ready-Status konnte nicht aktualisiert werden.");
+                                return;
+                            }
+
+                            respondJson(ctx, 200, new JsonObject().put("message", "Ready-Status aktualisiert."));
                         });
             });
         });
