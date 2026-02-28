@@ -1,7 +1,7 @@
 package com.example.lobby.DbHandler;
 
 import com.example.http.HttpResponseUtil;
-import com.example.lobby.LobbyRepository;
+import com.example.lobby.LobbyDbService;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import org.slf4j.Logger;
@@ -11,14 +11,14 @@ public class LobbyDbHandler {
     // Logger for error handling and debugging
     private static final Logger logger = LoggerFactory.getLogger(LobbyDbHandler.class);
 
-    // Repository instance to interact with the database
-    private final LobbyRepository repository;
+    // DbService instance to interact with the database
+    private final LobbyDbService dbService;
 
-    public LobbyDbHandler() { this.repository = new LobbyRepository(); }
+    public LobbyDbHandler() { this.dbService = new LobbyDbService(); }
 
     // Handler method to fetch categories
     public void handleCategoriesFromDb(RoutingContext ctx) {
-        repository.fetchCategories(result -> {
+        dbService.fetchCategories(result -> {
             if (result.failed()) {
                 logger.error("Kategorien konnten nicht geladen werden.", result.cause());
                 HttpResponseUtil.respondError(ctx, 500, "Kategorien konnten nicht geladen werden.");
@@ -31,7 +31,7 @@ public class LobbyDbHandler {
 
     // Handler method to fetch the current state of the lobby
     public void handleStateFromDb(RoutingContext ctx) {
-        repository.fetchLobbyState(result -> {
+        dbService.fetchLobbyState(result -> {
             if (result.failed()) {
                 logger.error("Lobby-Zustand konnte nicht geladen werden.", result.cause());
                 HttpResponseUtil.respondError(ctx, 500, "Lobby-Zustand konnte nicht geladen werden.");
@@ -53,7 +53,7 @@ public class LobbyDbHandler {
             return;
         }
 
-        repository.joinPlayer(username, result -> {
+        dbService.joinPlayer(username, result -> {
             if (result.failed()) {
                 logger.error("Spieler konnte nicht angelegt werden.", result.cause());
                 HttpResponseUtil.respondError(ctx, 500, "Spieler konnte nicht angelegt werden.");
@@ -77,7 +77,7 @@ public class LobbyDbHandler {
             return;
         }
 
-        repository.toggleReady(username, userId, result -> {
+        dbService.toggleReady(username, userId, result -> {
             if (result.failed()) {
                 String message = "Spieler nicht gefunden.".equals(result.cause().getMessage())
                         ? "Spieler nicht gefunden."
@@ -101,7 +101,7 @@ public class LobbyDbHandler {
             return;
         }
 
-        repository.updateConfig(config, result -> {
+        dbService.updateConfig(config, result -> {
             if (result.failed()) {
                 String message = result.cause().getMessage();
                 int statusCode = "Mindestens eine Schwierigkeit muss aktiviert sein.".equals(message) ? 400 : 500;
@@ -115,7 +115,7 @@ public class LobbyDbHandler {
 
     // Handler method to start the game from the lobby
     public void handleStartInDb(RoutingContext ctx) {
-        repository.startGame(result -> {
+        dbService.startGame(result -> {
             if (result.failed()) {
                 String message = result.cause().getMessage();
                 int statusCode = ("Nicht alle Spieler sind ready.".equals(message)
