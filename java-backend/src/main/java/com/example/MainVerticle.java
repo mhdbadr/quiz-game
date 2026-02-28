@@ -9,6 +9,7 @@ import com.example.database.DatabaseClient;
 import com.example.game.GameStateManager;
 import com.example.http.HttpController;
 import com.example.http.HttpServerVerticle;
+import com.example.lobby.LobbyController;
 import com.example.mqtt.MqttVerticle;
 import com.example.object.ObjectController;
 
@@ -55,7 +56,8 @@ public class MainVerticle extends AbstractVerticle {
     private void setupHttpVerticle(HttpServerVerticle httpVerticle) {
 
         final List<HttpController> controllers = List.of(
-                new ObjectController(vertx)
+                new ObjectController(vertx),
+                new LobbyController(vertx)
         );
 
         controllers.forEach(it -> it.registerRoutes(httpVerticle.router));
