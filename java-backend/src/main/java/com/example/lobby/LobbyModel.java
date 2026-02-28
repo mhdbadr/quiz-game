@@ -60,4 +60,16 @@ public class LobbyModel {
 
         return player.copy();
     }
+
+
+    // method to toggle the ready status of a player
+    public synchronized JsonObject toggleReady(String playerId) {
+        // Get the player information by ID, ensuring the player exists
+        JsonObject player = getRequiredPlayer(playerId);
+        // Toggle the "ready" status of the player
+        player.put("ready", !player.getBoolean("ready", false));
+        return player.copy();
+    }
+
+
 }
