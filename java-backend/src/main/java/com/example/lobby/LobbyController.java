@@ -18,6 +18,8 @@ import io.vertx.sqlclient.Tuple;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Iterator;
+
 public class LobbyController implements HttpController {
     // Logger for logging information and errors
     private static final Logger logger = LoggerFactory.getLogger(LobbyController.class);
@@ -43,15 +45,20 @@ public class LobbyController implements HttpController {
         // Register the route for toggling a player's ready status in the lobby
         router.post("/api/lobby/players/toggle-ready").handler(this::handleToggleReadyInDb);
 
-
-
-
+        // Lobby Routes
+        router.get("/api/lobby/state").handler(this::handleState);
+        router.post("/api/lobby/join").handler(this::handleJoin);
+        router.post("/api/lobby/toggle-ready").handler(this::handleToggleReady);
+        router.post("/api/lobby/controller/select").handler(this::handleControllerSelect);
+        router.post("/api/lobby/rfid").handler(this::handleRfid);
+        router.post("/api/lobby/config").handler(this::handleConfigUpdate);
+        router.post("/api/lobby/start").handler(this::handleStart);
 
     }
 
     // Handler method to fetch categories
     private void handleCategoriesFromDb(RoutingContext ctx) {
-        private string sql = "SELECT name FROM categories ORDER BY id ASC";
+        String sql = "SELECT name FROM categories ORDER BY id ASC";
         // Execute the SQL query to fetch categories from the database
         jdbcPool.query(sql).execute(req -> {
                     if (req.failed()) {
@@ -61,7 +68,7 @@ public class LobbyController implements HttpController {
                     }
                     // Create a JSON array to hold the category names
                     JsonArray categories = new JsonArray();
-                    for (Row row : ar.result()) {
+                    for (Row row : req.result()) {
                         categories.add(row.getString("name"));
                     }
 
@@ -100,7 +107,7 @@ public class LobbyController implements HttpController {
 
             // Execute the SQL query to fetch player information for the current lobby session
             jdbcPool.preparedQuery(sql)
-                    .execute(Tuple.of(sessionAr.result()), playersAr -> {
+                    .execute(Tuple.of(sessionRes.result()), playersAr -> {
                         if (playersAr.failed()) {
                             respondError(ctx, 500, "Spieler konnten nicht geladen werden.");
                             return;
@@ -167,8 +174,8 @@ public class LobbyController implements HttpController {
                             // Respond with a success message and the session and user IDs
                             respondJson(ctx, 200, new JsonObject()
                                     .put("message", "Spieler in Lobby registriert.")
-                                    .put("sessionId", sessionAr.result())
-                                    .put("userId", userAr.result()));
+                                    .put("sessionId", sessionRes.result())
+                                    .put("userId", userRes.result()));
                         });
             });
         });
@@ -216,5 +223,212 @@ public class LobbyController implements HttpController {
         });
     }
 
+    private JsonObject parseBody(RoutingContext ctx) {
+        try {
+            return ctx.body().asJsonObject();
+        } catch (RuntimeException ex) {
+            logger.warn("Ungueltiger Request-Body: {}", ex.getMessage());
+            respondError(ctx, 400, "Ungueltiger JSON-Body.");
+            return null;
+        }
+    }
 
+    private void respondJson(RoutingContext ctx, int statusCode, JsonObject payload) {
+        ctx.response()
+                .setStatusCode(statusCode)
+                .putHeader("Content-Type", "application/json")
+                .end(payload.encode());
+    }
+
+    private void respondError(RoutingContext ctx, int statusCode, String message) {
+        respondJson(ctx, statusCode, new JsonObject().put("error", message));
+    }
+
+    private void findUserId(String username, Handler<AsyncResult<Long>> handler) {
+        jdbcPool.preparedQuery("SELECT id FROM users WHERE username = ? LIMIT 1")
+                .execute(Tuple.of(username), ar -> {
+                    if (ar.failed()) {
+                        handler.handle(Future.failedFuture(ar.cause()));
+                        return;
+                    }
+
+                    Iterator<Row> iterator = ar.result().iterator();
+                    if (!iterator.hasNext()) {
+                        handler.handle(Future.succeededFuture((Long) null));
+                        return;
+                    }
+
+                    Number idValue = (Number) iterator.next().getValue("id");
+                    handler.handle(Future.succeededFuture(idValue.longValue()));
+                });
+    }
+
+    private void findOrCreateUser(String username, Handler<AsyncResult<Long>> handler) {
+        findUserId(username, userLookup -> {
+            if (userLookup.failed()) {
+                handler.handle(Future.failedFuture(userLookup.cause()));
+                return;
+            }
+
+            if (userLookup.result() != null) {
+                handler.handle(Future.succeededFuture(userLookup.result()));
+                return;
+            }
+
+            jdbcPool.preparedQuery(
+                            "INSERT INTO users (username, password_hash, display_name) VALUES (?, ?, ?)")
+                    .execute(Tuple.of(username, "", username), insertAr -> {
+                        if (insertAr.failed()) {
+                            handler.handle(Future.failedFuture(insertAr.cause()));
+                            return;
+                        }
+
+                        findUserId(username, handler);
+                    });
+        });
+    }
+
+    private void findOrCreateLobbySession(Handler<AsyncResult<Long>> handler) {
+        jdbcPool.query("""
+                SELECT id
+                FROM game_sessions
+                WHERE state = 'LOBBY'
+                ORDER BY id DESC
+                LIMIT 1
+                """).execute(selectAr -> {
+            if (selectAr.failed()) {
+                handler.handle(Future.failedFuture(selectAr.cause()));
+                return;
+            }
+
+            Iterator<Row> iterator = selectAr.result().iterator();
+            if (iterator.hasNext()) {
+                Number idValue = (Number) iterator.next().getValue("id");
+                handler.handle(Future.succeededFuture(idValue.longValue()));
+                return;
+            }
+
+            jdbcPool.query("""
+                    INSERT INTO game_sessions (round_length, state)
+                    VALUES ('Q5', 'LOBBY')
+                    """).execute(insertAr -> {
+                if (insertAr.failed()) {
+                    handler.handle(Future.failedFuture(insertAr.cause()));
+                    return;
+                }
+
+                jdbcPool.query("""
+                        SELECT id
+                        FROM game_sessions
+                        WHERE state = 'LOBBY'
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """).execute(refetchAr -> {
+                    if (refetchAr.failed()) {
+                        handler.handle(Future.failedFuture(refetchAr.cause()));
+                        return;
+                    }
+
+                    Iterator<Row> refetchIterator = refetchAr.result().iterator();
+                    if (!refetchIterator.hasNext()) {
+                        handler.handle(Future.failedFuture("Lobby-Session konnte nicht erstellt werden."));
+                        return;
+                    }
+
+                    Number idValue = (Number) refetchIterator.next().getValue("id");
+                    handler.handle(Future.succeededFuture(idValue.longValue()));
+                });
+            });
+        });
+    }
+
+    // Handler method to fetch the current state of the lobby
+    private void handleState(RoutingContext ctx) {
+        String playerId = ctx.request().getParam("playerId");
+        respondJson(ctx, 200, lobbyService.state(playerId));
+    }
+
+    // Handler method to join the lobby
+    private void handleJoin(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+
+        try {
+            String name = body.getString("name");
+            respondJson(ctx, 200, lobbyService.join(name));
+        } catch (RuntimeException ex) {
+            logger.warn("Join fehlgeschlagen: {}", ex.getMessage());
+            respondError(ctx, 400, ex.getMessage());
+        }
+    }
+
+    // Handler method to toggle a player's ready status in the lobby
+    private void handleToggleReady(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+
+        try {
+            String playerId = body.getString("playerId");
+            respondJson(ctx, 200, lobbyService.toggleReady(playerId));
+        } catch (RuntimeException ex) {
+            logger.warn("Toggle Ready fehlgeschlagen: {}", ex.getMessage());
+            respondError(ctx, 400, ex.getMessage());
+        }
+    }
+
+    // Handler method to select a controller for a player in the lobby
+    private void handleControllerSelect(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+
+        try {
+            String playerId = body.getString("playerId");
+            String controllerId = body.getString("controllerId");
+            respondJson(ctx, 200, lobbyService.assignController(playerId, controllerId));
+        } catch (IllegalStateException ex) {
+            respondError(ctx, 409, ex.getMessage());
+        } catch (RuntimeException ex) {
+            logger.warn("Controller Auswahl fehlgeschlagen: {}", ex.getMessage());
+            respondError(ctx, 400, ex.getMessage());
+        }
+    }
+    // Handler method to handle RFID interactions in the lobby
+    private void handleRfid(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+
+        try {
+            String playerId = body.getString("playerId");
+            String rfid = body.getString("rfid", "");
+            respondJson(ctx, 200, lobbyService.setRfid(playerId, rfid));
+        } catch (RuntimeException ex) {
+            logger.warn("RFID speichern fehlgeschlagen: {}", ex.getMessage());
+            respondError(ctx, 400, ex.getMessage());
+        }
+    }
+
+    // Handler method to start the game from the lobby
+    private void handleConfigUpdate(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+
+        try {
+            String playerId = body.getString("playerId");
+            JsonObject config = body.getJsonObject("config", new JsonObject());
+            respondJson(ctx, 200, lobbyService.updateConfig(config, playerId));
+        } catch (RuntimeException ex) {
+            logger.warn("Config Update fehlgeschlagen: {}", ex.getMessage());
+            respondError(ctx, 400, ex.getMessage());
+        }
+    }
+
+    // Handler method to start the game from the lobby
+    private void handleStart(RoutingContext ctx) {
+        try {
+            respondJson(ctx, 200, lobbyService.start());
+        } catch (RuntimeException ex) {
+            logger.warn("Spielstart fehlgeschlagen: {}", ex.getMessage());
+            respondError(ctx, 400, ex.getMessage());
+        }
+    }
 }
