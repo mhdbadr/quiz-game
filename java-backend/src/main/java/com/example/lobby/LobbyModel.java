@@ -34,4 +34,30 @@ public class LobbyModel {
     private Set<String> difficulties = new LinkedHashSet<>(List.of("easy", "medium", "hard"));
     private boolean started = false;
 
+    // joinPlayer method to handle player joining the lobby
+    public synchronized JsonObject joinPlayer(String requestedName) {
+        // Normalize the requested name
+        String normalizedName = normalizeName(requestedName);
+        // Check if a player with the same normalized name already exists
+        String existingId = playersByName.get(normalizedName.toLowerCase(Locale.ROOT));
+
+        // If a player with the same name exists, return their existing information
+        if (existingId != null) { return playersById.get(existingId).copy(); }
+
+        // If the name is unique, create a new player entry
+        String playerId = "p" + playerCounter.getAndIncrement();
+        // Create a new JsonObject for the player with default values
+        JsonObject player = new JsonObject()
+                .put("id", playerId)
+                .put("name", normalizedName)
+                .put("ready", false)
+                .put("controllerId", (String) null)
+                .put("rfid", "")
+                .put("score", 0);
+
+        playersById.put(playerId, player); // Store the player information by ID
+        playersByName.put(normalizedName.toLowerCase(Locale.ROOT), playerId);
+
+        return player.copy();
+    }
 }
