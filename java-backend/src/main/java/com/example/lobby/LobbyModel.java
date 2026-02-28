@@ -61,13 +61,40 @@ public class LobbyModel {
         return player.copy();
     }
 
-
     // method to toggle the ready status of a player
     public synchronized JsonObject toggleReady(String playerId) {
         // Get the player information by ID, ensuring the player exists
         JsonObject player = getRequiredPlayer(playerId);
         // Toggle the "ready" status of the player
         player.put("ready", !player.getBoolean("ready", false));
+        return player.copy();
+    }
+
+    // method to assign a controller to a player
+    public synchronized JsonObject assignController(String playerId, String controllerId) {
+        JsonObject player = getRequiredPlayer(playerId);
+
+        // Check if the requested controller is available
+        if (!availableControllers.contains(controllerId)) {
+            throw new IllegalArgumentException("Controller nicht verfuegbar: " + controllerId);
+        }
+
+        // Remove any previous controller assignment for this player
+        String previouslySelected = player.getString("controllerId");
+        if (previouslySelected != null && !previouslySelected.isBlank()) {
+            controllerAssignments.remove(previouslySelected);
+        }
+
+        // Check if the requested controller is already occupied by another player
+        String occupyingPlayerId = controllerAssignments.get(controllerId);
+        if (occupyingPlayerId != null && !occupyingPlayerId.equals(playerId)) {
+            throw new IllegalStateException("Controller ist bereits belegt.");
+        }
+
+        // Assign the controller to the player and update the mappings
+        controllerAssignments.put(controllerId, playerId);
+        player.put("controllerId", controllerId);
+
         return player.copy();
     }
 
