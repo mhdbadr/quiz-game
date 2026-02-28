@@ -38,6 +38,9 @@ public class LobbyController implements HttpController {
         router.get("/api/lobby/categories").handler(this::handleCategoriesFromDb);
         // Register the route for fetching players in the lobby
         router.get("/api/lobby/players").handler(this::handlePlayersFromDb);
+        // Register the route for joining a player to the lobby
+        router.post("/api/lobby/players/join").handler(this::handleJoinPlayerInDb);
+
 
 
     }
@@ -122,6 +125,48 @@ public class LobbyController implements HttpController {
                                 .put("state", "LOBBY")
                                 .put("players", players));
                     });
+        });
+    }
+
+    // Handler method to join a player to the lobby
+    private void handleJoinPlayerInDb(RoutingContext ctx) {
+        JsonObject body = parseBody(ctx);
+        if (body == null) return;
+        // Validate that the username is provided in the request body
+        String username = body.getString("username");
+        if (username == null || username.isBlank()) {
+            respondError(ctx, 400, "username fehlt.");
+            return;
+        }
+        // Find or create the user in the database based on the provided username
+        findOrCreateUser(username.trim(), userRes -> {
+            if (userRes.failed()) {
+                respondError(ctx, 500, "Spieler konnte nicht angelegt werden.");
+                return;
+            }
+
+            // find or create the lobby session for the current user
+            findOrCreateLobbySession(sessionRes -> {
+                if (sessionRes.failed()) {
+                    respondError(ctx, 500, "Lobby-Session konnte nicht ermittelt werden.");
+                    return;
+                }
+
+                // Insert the player to the lobby seeion via prepared statement
+                jdbcPool.preparedQuery("INSERT IGNORE INTO game_session_players (game_session_id, user_id, is_ready) VALUES (?, ?, 0)")
+                        .execute(Tuple.of(sessionRes.result(), userRes.result()), insertRes -> {
+                            if (insertRes.failed()) {
+                                respondError(ctx, 500, "Spieler konnte der Lobby nicht beitreten.");
+                                return;
+                            }
+
+                            // Respond with a success message and the session and user IDs
+                            respondJson(ctx, 200, new JsonObject()
+                                    .put("message", "Spieler in Lobby registriert.")
+                                    .put("sessionId", sessionAr.result())
+                                    .put("userId", userAr.result()));
+                        });
+            });
         });
     }
 
