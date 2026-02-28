@@ -63,7 +63,7 @@ public class LobbyModel {
 
     // method to toggle the ready status of a player
     public synchronized JsonObject toggleReady(String playerId) {
-        // Get the player information by ID, ensuring the player exists
+        // Get the player information by ID
         JsonObject player = getRequiredPlayer(playerId);
         // Toggle the "ready" status of the player
         player.put("ready", !player.getBoolean("ready", false));
@@ -96,6 +96,36 @@ public class LobbyModel {
         player.put("controllerId", controllerId);
 
         return player.copy();
+    }
+
+    // method to set the RFID for a player
+    public synchronized JsonObject setRfid(String playerId, String rfid) {
+        // Get the player information by ID
+        JsonObject player = getRequiredPlayer(playerId);
+        // Set the RFID value for the player, trimming whitespace and handling null values
+        player.put("rfid", rfid == null ? "" : rfid.trim());
+        return player.copy();
+    }
+
+
+    // startGame method to start the game if conditions are met
+    public synchronized JsonObject startGame() {
+        // Count the number of players who are marked as ready
+        long readyPlayers = playersById.values().stream()
+                .filter(player -> player.getBoolean("ready", false))
+                .count();
+
+        // Check if there are any players in the lobby and if at least one player is ready
+        if (playersById.isEmpty()) { throw new IllegalStateException("Kein Spieler in der Lobby."); }
+        if (readyPlayers == 0) {
+            throw new IllegalStateException("Mindestens ein Spieler muss ready sein.");
+        }
+
+        started = true;
+        return new JsonObject()
+                .put("started", true)
+                .put("readyPlayers", readyPlayers)
+                .put("questionCount", questionCount);
     }
 
 
