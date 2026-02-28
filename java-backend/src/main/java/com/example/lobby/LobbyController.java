@@ -34,7 +34,28 @@ public class LobbyController implements HttpController {
 
     @Override
     public void registerRoutes(Router router) {
+        // Register the route for fetching lobby categories
+        router.get("/api/lobby/categories").handler(this::handleCategoriesFromDb);
 
+    }
+
+    private void handleCategoriesFromDb(RoutingContext ctx) {
+        private string sql = "SELECT name FROM categories ORDER BY id ASC";
+        // Execute the SQL query to fetch categories from the database
+        jdbcPool.query(sql).execute(req -> {
+                    if (req.failed()) {
+                        logger.error("Kategorien konnten nicht geladen werden.", req.cause());
+                        respondError(ctx, 500, "Kategorien konnten nicht geladen werden.");
+                        return;
+                    }
+                    // Create a JSON array to hold the category names
+                    JsonArray categories = new JsonArray();
+                    for (Row row : ar.result()) {
+                        categories.add(row.getString("name"));
+                    }
+
+                    respondJson(ctx, 200, new JsonObject().put("categories", categories));
+                });
     }
 
 
