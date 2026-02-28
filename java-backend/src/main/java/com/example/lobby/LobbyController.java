@@ -36,9 +36,13 @@ public class LobbyController implements HttpController {
     public void registerRoutes(Router router) {
         // Register the route for fetching lobby categories
         router.get("/api/lobby/categories").handler(this::handleCategoriesFromDb);
+        // Register the route for fetching players in the lobby
+        router.get("/api/lobby/players").handler(this::handlePlayersFromDb);
+
 
     }
 
+    // Handler method to fetch categories
     private void handleCategoriesFromDb(RoutingContext ctx) {
         private string sql = "SELECT name FROM categories ORDER BY id ASC";
         // Execute the SQL query to fetch categories from the database
@@ -56,6 +60,69 @@ public class LobbyController implements HttpController {
 
                     respondJson(ctx, 200, new JsonObject().put("categories", categories));
                 });
+    }
+
+    // Handler method to fetch players in the lobby
+    private void handlePlayersFromDb(RoutingContext ctx) {
+        // First, find or create the lobby session for the current user
+        findOrCreateLobbySession(sessionRes -> {
+            if (sessionRes.failed()) {
+                respondError(ctx, 500, "Lobby-Session konnte nicht ermittelt werden.");
+                return;
+            }
+
+            // Fetch player information for the current lobby session, including their readiness, controller info, and best score
+            String sql = """
+                    SELECT u.id AS user_id,
+                        COALESCE(u.display_name, u.username) AS username,
+                        gsp.is_ready AS is_ready,
+                        c.controller_id AS controller_id,
+                        0 AS disconnected,
+                        COALESCE(h.best_points, 0) AS score
+                    FROM game_session_players gsp
+                    JOIN users u ON u.id = gsp.user_id
+                    LEFT JOIN controllers c ON c.id = gsp.controller_id
+                    LEFT JOIN (
+                        SELECT user_id, MAX(total_points) AS best_points
+                        FROM highscores
+                        GROUP BY user_id
+                    ) h ON h.user_id = u.id
+                    WHERE gsp.game_session_id = ?
+                    ORDER BY gsp.joined_at ASC
+                    """;
+
+            // Execute the SQL query to fetch player information for the current lobby session
+            jdbcPool.preparedQuery(sql)
+                    .execute(Tuple.of(sessionAr.result()), playersAr -> {
+                        if (playersAr.failed()) {
+                            respondError(ctx, 500, "Spieler konnten nicht geladen werden.");
+                            return;
+                        }
+
+
+                        JsonArray players = new JsonArray();
+                        // Iterate through the result set and build a JSON array of player information
+                        for (Row row : playersAr.result()) {
+                            Object readyValue = row.getValue("is_ready");
+                            boolean ready = readyValue instanceof Boolean
+                                    ? (Boolean) readyValue
+                                    : ((Number) readyValue).intValue() == 1;
+
+                            Number scoreValue = (Number) row.getValue("score");
+                            players.add(new JsonObject()
+                                    .put("userId", row.getLong("user_id"))
+                                    .put("username", row.getString("username"))
+                                    .put("ready", ready)
+                                    .put("controllerId", row.getString("controller_id"))
+                                    .put("disconnected", false)
+                                    .put("score", scoreValue == null ? 0 : scoreValue.doubleValue()));
+                        }
+
+                        respondJson(ctx, 200, new JsonObject()
+                                .put("state", "LOBBY")
+                                .put("players", players));
+                    });
+        });
     }
 
 
