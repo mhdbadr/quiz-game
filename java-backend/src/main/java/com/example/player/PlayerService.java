@@ -78,6 +78,11 @@ public class PlayerService {
         return playerRepository.getAllBindings();
     }
 
+    public void unbindController(String userId) {
+        var normalizedUserId = requireNonBlank(userId, "userId is required");
+        playerRepository.unbindByUserId(normalizedUserId);
+    }
+
     private String requireNonBlank(String value, String message) {
         if (value == null || value.isBlank()) {
             throw new BadRequestException(message);
