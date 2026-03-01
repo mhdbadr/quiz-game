@@ -17,9 +17,9 @@ public class HighscoreRepository {
         this.jdbcPool = DatabaseClient.getInstance();
     }
 
-    // Load the top 20 highscores, optionally filtered by round length.
+    // Load the top 20 highscores for one round length.
     public void fetchTopHighscores(String roundLength, Handler<AsyncResult<JsonArray>> handler) {
-        // SQL query to fetch highscores, optionally filtered by round length.
+        // The controller already validates the parameter, so the query always filters by round length.
         String sql = """
                 SELECT
                     COALESCE(u.display_name, u.username) AS username,
@@ -34,26 +34,24 @@ public class HighscoreRepository {
                 LIMIT 20
                 """;
 
-        // Execute the sql query witch prepared statement to prevent SQL injection
+        // Execute the query with a prepared statement to prevent SQL injection.
         jdbcPool.preparedQuery(sql).execute(io.vertx.sqlclient.Tuple.of(roundLength), queryRes -> {
             if (queryRes.failed()) {
-                // If the query fails, pass the error to the handler.
+                // Pass the DB error to the caller.
                 handler.handle(Future.failedFuture(queryRes.cause()));
                 return;
             }
-            // convert Queryresult to jason array
-            JasonArray highscores = toHighscoreArray(queryRes.result());
-            // Pass the highscores to the handler
+
+            // Convert the query result to a JsonArray.
+            JsonArray highscores = toHighscoreArray(queryRes.result());
             handler.handle(Future.succeededFuture(highscores));
         });
     }
 
-    // Convert the database rows to a JsonArray
+    // Convert the database rows to a JsonArray.
     private JsonArray toHighscoreArray(io.vertx.sqlclient.RowSet<Row> rows) {
-        // Create a JsonArray to hold the highscores
         JsonArray highscores = new JsonArray();
-        int rank = 1; // Initialize rank counter
-        // Iterate through the rows and convert each row to a JsonObject, adding it to the highscores array
+        int rank = 1;
         for (Row row : rows) {
             Number scoreValue = (Number) row.getValue("score");
             Number responseTimeValue = (Number) row.getValue("response_time_ms");
