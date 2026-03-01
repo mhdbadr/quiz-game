@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 
 import com.example.database.DatabaseClient;
 import com.example.game.GameStateManager;
+import com.example.highscore.HighscoreController;
 import com.example.http.HttpController;
 import com.example.http.HttpServerVerticle;
 import com.example.lobby.LobbyController;
@@ -57,7 +58,8 @@ public class MainVerticle extends AbstractVerticle {
 
         final List<HttpController> controllers = List.of(
                 new ObjectController(vertx),
-                new LobbyController(vertx)
+                new LobbyController(vertx),
+                new HighscoreController(vertx)
         );
 
         controllers.forEach(it -> it.registerRoutes(httpVerticle.router));
