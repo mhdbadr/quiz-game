@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quiz Game - Highscores</title>
+    <link rel="stylesheet" href="../style/lobby.css" />
+    <link rel="stylesheet" href="../style/highscore.css" />
+</head>
+
+<body>
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="brand">
+            <div class="mark">Q</div>
+            <div class="brand-title">
+                <strong>Quiz Game</strong>
+            </div>
+        </div>
+
+        <nav class="nav" aria-label="Navigation">
+            <button class="tab" id="dasboardBtn">Dashboard</button>
+            <button class="tab" id="lobbyBtn">Lobby</button>
+            <button class="tab active" id="highscoresBtn">Highscores</button>
+        </nav>
+
+        <div class="userbar">
+            <div class="chip">
+                <span class="dot"></span>
+                <span id="meLabel"><b>-</b></span>
+            </div>
+            <button class="btn" id="logoutBtn">Logout</button>
+        </div>
+    </div>
+</header>
+
+<div class="wrap">
+    <div class="card">
+        <div class="card-h">Highscores</div>
+        <div class="card-b">
+            <div class="panel">
+                <div class="score-tabs" id="scoreTabs" aria-label="Highscore Filter">
+                    <button class="score-tab active" data-round-length="Q5">5 Fragen</button>
+                    <button class="score-tab" data-round-length="Q10">10 Fragen</button>
+                    <button class="score-tab" data-round-length="Q20">20 Fragen</button>
+                </div>
+
+                <div class="sp-12"></div>
+
+                <div class="section-title section-title-row">
+                    <span id="tableTitle">Beste Spieler fuer 5 Fragen</span>
+                    <span class="tiny" id="roundInfo">Rundenlaenge: Q5</span>
+                </div>
+
+                <div class="sp-12"></div>
+
+                <div class="table-wrap">
+                    <table class="highscore-table">
+                        <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>User</th>
+                            <th>Score</th>
+                            <th>Zeit</th>
+                        </tr>
+                        </thead>
+                        <tbody id="highscoreTable"></tbody>
+                    </table>
+                </div>
+
+                <div class="right-actions">
+                    <button class="btn" id="refreshHighBtn">Refresh</button>
+                    <button class="btn primary" id="backLobbyBtn">Zur Lobby</button>
+                </div>
+
+                <div class="sp-12"></div>
+                <div class="tiny" id="hsStatus">Highscores: -</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="../src/highscore.js"></script>
+</body>
+</html>
