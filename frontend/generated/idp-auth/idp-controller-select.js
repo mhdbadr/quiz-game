@@ -1,24 +1,34 @@
 import { TOKEN_STORAGE_KEY } from "./idp-config.js";
-import { fetchMe } from "./idp-client.js";
-const GAME_API_FALLBACK_BASE = "http://localhost:8080/api";
-const localGameApiBase = `${window.location.origin}/api`.replace(/\/+$/, "");
-const gameApiBases = localGameApiBase === GAME_API_FALLBACK_BASE
-    ? [localGameApiBase]
-    : [localGameApiBase, GAME_API_FALLBACK_BASE];
+import { clearMyRfid, fetchMe, setMyRfid } from "./idp-client.js";
+const gameApiBase = `${window.location.origin}/api`.replace(/\/+$/, "");
 const SESSION_WEB_CONTROLLER_ID_KEY = "web_controller_id";
 const profileUsername = document.getElementById("profileUsername");
-const errorBox = document.getElementById("controllerError");
-const successBox = document.getElementById("controllerSuccess");
+const controllerErrorBox = document.getElementById("controllerError");
+const controllerSuccessBox = document.getElementById("controllerSuccess");
 const loadingState = document.getElementById("loadingState");
 const emptyState = document.getElementById("emptyState");
 const controllersList = document.getElementById("controllersList");
 const selectedControllerText = document.getElementById("selectedControllerText");
+const joinStatusText = document.getElementById("joinStatusText");
 const bindControllerButton = document.getElementById("bindControllerButton");
+const releaseControllerButton = document.getElementById("releaseControllerButton");
 const refreshControllersButton = document.getElementById("refreshControllersButton");
+const continueToLobbyButton = document.getElementById("continueToLobbyButton");
+const rfidForm = document.getElementById("rfidForm");
+const rfidInput = document.getElementById("rfidTag");
+const currentRfid = document.getElementById("currentRfid");
+const saveRfidButton = document.getElementById("saveRfidButton");
+const clearRfidButton = document.getElementById("clearRfidButton");
+const rfidErrorBox = document.getElementById("rfidError");
+const rfidSuccessBox = document.getElementById("rfidSuccess");
 const token = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+const defaultBindButtonHtml = bindControllerButton?.innerHTML ?? "Controller binden";
+const defaultReleaseButtonHtml = releaseControllerButton?.innerHTML ?? "Controller freigeben";
 let me = null;
 let selectedController = null;
+let availableControllers = [];
 let localWebControllerId = "";
+let bindingCompleted = false;
 function redirectToLogin() {
     window.location.href = "./login.html";
 }
@@ -29,41 +39,116 @@ function shouldRedirectToLogin(errorMessage) {
     const normalized = errorMessage.toLowerCase();
     return normalized.includes("sitzung abgelaufen") || normalized.includes("ungueltig");
 }
-function showError(message) {
-    if (!errorBox || !successBox) {
+function normalizeRfidTag(value) {
+    const compact = value
+        .trim()
+        .toUpperCase()
+        .replace(/[\s:-]+/g, "");
+    if (compact.length === 0) {
+        return "";
+    }
+    return compact.match(/.{1,2}/g)?.join(" ") ?? compact;
+}
+function setAlert(errorTarget, successTarget, type, message) {
+    if (!errorTarget || !successTarget) {
         return;
     }
-    successBox.classList.add("d-none");
-    successBox.textContent = "";
-    errorBox.textContent = message;
-    errorBox.classList.remove("d-none");
-}
-function showSuccess(message) {
-    if (!errorBox || !successBox) {
+    if (type === "error") {
+        successTarget.classList.add("d-none");
+        successTarget.textContent = "";
+        errorTarget.textContent = message;
+        errorTarget.classList.remove("d-none");
         return;
     }
-    errorBox.classList.add("d-none");
-    errorBox.textContent = "";
-    successBox.textContent = message;
-    successBox.classList.remove("d-none");
+    errorTarget.classList.add("d-none");
+    errorTarget.textContent = "";
+    successTarget.textContent = message;
+    successTarget.classList.remove("d-none");
 }
-function setBusy(isBusy) {
+function showControllerError(message) {
+    setAlert(controllerErrorBox, controllerSuccessBox, "error", message);
+}
+function showControllerSuccess(message) {
+    setAlert(controllerErrorBox, controllerSuccessBox, "success", message);
+}
+function showRfidError(message) {
+    setAlert(rfidErrorBox, rfidSuccessBox, "error", message);
+}
+function showRfidSuccess(message) {
+    setAlert(rfidErrorBox, rfidSuccessBox, "success", message);
+}
+function updateContinueState() {
+    if (!continueToLobbyButton) {
+        return;
+    }
+    continueToLobbyButton.disabled = !bindingCompleted;
+}
+function updateBindButtonUi() {
+    if (!bindControllerButton) {
+        return;
+    }
+    if (bindingCompleted) {
+        bindControllerButton.innerHTML = '<i class="fa-solid fa-check me-2"></i>Bereits gebunden';
+        bindControllerButton.classList.remove("btn-success");
+        bindControllerButton.classList.add("btn-outline-secondary");
+        return;
+    }
+    bindControllerButton.innerHTML = defaultBindButtonHtml;
+    bindControllerButton.classList.remove("btn-outline-secondary");
+    bindControllerButton.classList.add("btn-success");
+}
+function updateReleaseButtonUi() {
+    if (!releaseControllerButton) {
+        return;
+    }
+    releaseControllerButton.innerHTML = defaultReleaseButtonHtml;
+    if (bindingCompleted) {
+        releaseControllerButton.classList.remove("btn-outline-secondary");
+        releaseControllerButton.classList.add("btn-outline-danger");
+        return;
+    }
+    releaseControllerButton.classList.remove("btn-outline-danger");
+    releaseControllerButton.classList.add("btn-outline-secondary");
+}
+function setControllerBusy(isBusy) {
+    updateBindButtonUi();
+    updateReleaseButtonUi();
     if (bindControllerButton) {
-        bindControllerButton.disabled = isBusy || !selectedController;
+        bindControllerButton.disabled = isBusy || !selectedController || bindingCompleted;
+    }
+    if (releaseControllerButton) {
+        releaseControllerButton.disabled = isBusy || !bindingCompleted;
     }
     if (refreshControllersButton) {
-        refreshControllersButton.disabled = isBusy;
+        refreshControllersButton.disabled = isBusy || bindingCompleted;
+    }
+}
+function setRfidBusy(isBusy) {
+    if (saveRfidButton) {
+        saveRfidButton.disabled = isBusy;
+    }
+    if (clearRfidButton) {
+        clearRfidButton.disabled = isBusy;
+    }
+    if (rfidInput) {
+        rfidInput.disabled = isBusy;
     }
 }
 function updateSelectedControllerText() {
-    if (!selectedControllerText) {
+    if (!selectedControllerText || !joinStatusText) {
         return;
     }
     if (!selectedController) {
         selectedControllerText.textContent = "Noch keiner ausgewählt";
+        joinStatusText.textContent = bindingCompleted
+            ? "Dein Account ist bereits gebunden. Du kannst direkt zur Lobby weitergehen."
+            : "Du bist noch nicht an einen Controller gebunden.";
         return;
     }
     selectedControllerText.textContent = `${selectedController.controllerId} (${selectedController.controllerType})`;
+    joinStatusText.textContent = bindingCompleted
+        ? "Dein Account ist bereits an diesen Controller gebunden. Du kannst direkt zur Lobby weitergehen."
+        : "Controller ausgewählt, aber noch nicht gebunden.";
 }
 function renderControllers(controllers) {
     if (!controllersList || !emptyState) {
@@ -72,26 +157,26 @@ function renderControllers(controllers) {
     controllersList.innerHTML = "";
     if (controllers.length === 0) {
         emptyState.classList.remove("d-none");
-        selectedController = null;
-        updateSelectedControllerText();
-        if (bindControllerButton) {
-            bindControllerButton.disabled = true;
+        if (!bindingCompleted) {
+            selectedController = null;
         }
+        updateSelectedControllerText();
+        setControllerBusy(false);
         return;
     }
     emptyState.classList.add("d-none");
     const byId = new Map(controllers.map((controller) => [controller.controllerId, controller]));
-    if (selectedController && !byId.has(selectedController.controllerId)) {
+    if (selectedController && !byId.has(selectedController.controllerId) && !bindingCompleted) {
         selectedController = null;
     }
-    if (!selectedController) {
+    if (!selectedController && !bindingCompleted) {
         const localController = byId.get(localWebControllerId);
         selectedController = localController ?? controllers[0];
     }
     for (const controller of controllers) {
         const item = document.createElement("button");
         item.type = "button";
-        item.className = "list-group-item list-group-item-action d-flex justify-content-between align-items-center controller-item";
+        item.className = "list-group-item list-group-item-action controller-item d-flex justify-content-between align-items-start gap-3";
         if (selectedController?.controllerId === controller.controllerId) {
             item.classList.add("active");
         }
@@ -99,31 +184,54 @@ function renderControllers(controllers) {
         left.className = "text-start";
         const title = document.createElement("div");
         title.className = "fw-semibold";
-        title.textContent = controller.controllerId;
-        const subtitle = document.createElement("div");
-        subtitle.className = "small text-muted";
-        subtitle.textContent = controller.controllerType === "WEB" ? "Web-Controller" : "Hardware-Controller";
+        title.textContent = controller.controllerType === "WEB" ? "Web-Controller" : "Hardware-Controller";
+        const idLine = document.createElement("div");
+        idLine.className = "small text-muted controller-value";
+        idLine.textContent = controller.controllerId;
         left.appendChild(title);
-        left.appendChild(subtitle);
-        const badge = document.createElement("span");
-        badge.className = "badge rounded-pill text-bg-success";
-        badge.textContent = controller.status;
+        left.appendChild(idLine);
+        const right = document.createElement("div");
+        right.className = "d-flex flex-column align-items-end gap-1";
+        const availabilityBadge = document.createElement("span");
+        availabilityBadge.className = "badge rounded-pill text-bg-success";
+        availabilityBadge.textContent = "Verfügbar";
+        right.appendChild(availabilityBadge);
+        if (selectedController?.controllerId === controller.controllerId) {
+            const selectedBadge = document.createElement("span");
+            selectedBadge.className = bindingCompleted
+                ? "badge rounded-pill text-bg-secondary"
+                : "badge rounded-pill text-bg-primary";
+            selectedBadge.textContent = bindingCompleted ? "Gebunden" : "Ausgewählt";
+            right.appendChild(selectedBadge);
+        }
         item.appendChild(left);
-        item.appendChild(badge);
+        item.appendChild(right);
         item.addEventListener("click", () => {
+            if (bindingCompleted) {
+                return;
+            }
             selectedController = controller;
             updateSelectedControllerText();
             renderControllers(controllers);
-            if (bindControllerButton) {
-                bindControllerButton.disabled = false;
-            }
+            setControllerBusy(false);
         });
         controllersList.appendChild(item);
     }
     updateSelectedControllerText();
-    if (bindControllerButton) {
-        bindControllerButton.disabled = false;
-    }
+    setControllerBusy(false);
+}
+function applyExistingBinding(binding) {
+    selectedController = {
+        controllerId: binding.controllerId,
+        controllerType: binding.controllerType,
+        status: binding.connected ? "CONNECTED" : "DISCONNECTED",
+        boundUserId: binding.userId,
+    };
+    bindingCompleted = true;
+    updateSelectedControllerText();
+    updateContinueState();
+    updateBindButtonUi();
+    updateReleaseButtonUi();
 }
 function getLocalWebControllerId() {
     const existing = sessionStorage.getItem(SESSION_WEB_CONTROLLER_ID_KEY);
@@ -166,22 +274,12 @@ async function isHtml404(response) {
     return body.startsWith("<!doctype html") || body.startsWith("<html");
 }
 async function requestGameApi(path, init) {
-    let lastError = null;
-    for (let i = 0; i < gameApiBases.length; i++) {
-        const base = gameApiBases[i];
-        const hasNext = i < gameApiBases.length - 1;
-        try {
-            const response = await fetch(`${base}${path}`, init);
-            if (hasNext && await isHtml404(response)) {
-                continue;
-            }
-            return response;
-        }
-        catch {
-            lastError = new Error("Controller-Dienst ist nicht erreichbar.");
-        }
+    try {
+        return await fetch(`${gameApiBase}${path}`, init);
     }
-    throw lastError ?? new Error("Request failed");
+    catch {
+        throw new Error("Controller-Dienst ist nicht erreichbar.");
+    }
 }
 async function toGameApiMessage(response, operation) {
     const rawMessage = await extractMessage(response);
@@ -189,32 +287,39 @@ async function toGameApiMessage(response, operation) {
     if (response.status >= 500) {
         return "Controller-Dienst ist aktuell nicht erreichbar.";
     }
-    if (operation === "load") {
-        if (response.status === 404) {
-            return "Controller-API wurde nicht gefunden.";
-        }
+    if ((operation === "load" || operation === "lobby") && response.status === 404) {
+        return "Controller-API wurde nicht gefunden.";
     }
     if (operation === "bind") {
         if (response.status === 400) {
-            return message || "Bitte pruefe deine Bind-Daten.";
+            return message || "Bitte prüfe deine Bind-Daten.";
         }
         if (response.status === 404) {
-            return "Ausgewaehlter Controller wurde nicht gefunden.";
+            return "Ausgewählter Controller wurde nicht gefunden.";
         }
         if (response.status === 409) {
-            if (message.toLowerCase().includes("user")) {
-                return "Dieser Benutzer ist bereits an einen Controller gebunden.";
-            }
-            if (message.toLowerCase().includes("type")) {
+            const normalized = message.toLowerCase();
+            if (normalized.includes("type")) {
                 return "Controller-Typ passt nicht zur Auswahl.";
             }
-            if (message.toLowerCase().includes("disconnected")) {
+            if (normalized.includes("disconnected")) {
                 return "Controller ist nicht mehr verbunden.";
+            }
+            if (normalized.includes("user")) {
+                return "Dieser Benutzer ist bereits an einen Controller gebunden.";
             }
             return "Controller ist bereits belegt.";
         }
         if (response.status === 429) {
             return "Maximale Anzahl aktiver Spieler erreicht (99).";
+        }
+    }
+    if (operation === "release") {
+        if (response.status === 400) {
+            return message || "Ungültige Benutzer-ID für Freigabe.";
+        }
+        if (response.status === 404) {
+            return "Freigabe-API wurde nicht gefunden.";
         }
     }
     return message || `${response.status} ${response.statusText}`;
@@ -242,14 +347,25 @@ async function loadAvailableControllers() {
         throw new Error(await toGameApiMessage(response, "load"));
     }
     const controllers = (await response.json());
-    const normalizedControllers = controllers.map((controller) => ({
+    availableControllers = controllers.map((controller) => ({
         ...controller,
         controllerType: String(controller.controllerType).toUpperCase(),
     }));
-    renderControllers(normalizedControllers);
+    renderControllers(availableControllers);
     if (loadingState) {
         loadingState.classList.add("d-none");
     }
+}
+async function loadExistingBinding() {
+    if (!me) {
+        return null;
+    }
+    const response = await requestGameApi("/lobby/status");
+    if (!response.ok) {
+        throw new Error(await toGameApiMessage(response, "lobby"));
+    }
+    const lobby = (await response.json());
+    return lobby.players.find((player) => player.userId === me?.id) ?? null;
 }
 async function bindSelectedController() {
     if (!me || !selectedController || !token) {
@@ -265,76 +381,231 @@ async function bindSelectedController() {
             controllerType: selectedController.controllerType,
         }),
     });
-    if (!response.ok) {
-        throw new Error(await toGameApiMessage(response, "bind"));
+    if (response.ok) {
+        const boundControllerId = selectedController.controllerId;
+        bindingCompleted = true;
+        updateSelectedControllerText();
+        updateContinueState();
+        setControllerBusy(false);
+        showControllerSuccess("Controller erfolgreich gebunden. Du kannst jetzt zur Lobby weitergehen.");
+        availableControllers = availableControllers.filter((controller) => controller.controllerId !== boundControllerId);
+        renderControllers(availableControllers);
+        return;
     }
+    const rawMessage = await extractMessage(response);
+    if (response.status === 409 && rawMessage.toLowerCase().includes("user is already bound")) {
+        const existingBinding = await loadExistingBinding();
+        if (existingBinding) {
+            applyExistingBinding(existingBinding);
+        }
+        else {
+            bindingCompleted = true;
+            updateSelectedControllerText();
+            updateContinueState();
+            updateBindButtonUi();
+            updateReleaseButtonUi();
+        }
+        showControllerSuccess("Dein Account ist bereits gebunden. Du kannst direkt zur Lobby weitergehen.");
+        renderControllers(availableControllers);
+        return;
+    }
+    throw new Error(await toGameApiMessage(response, "bind"));
+}
+async function releaseBoundController() {
+    if (!me) {
+        return;
+    }
+    const response = await requestGameApi("/players/bind/" + encodeURIComponent(me.id), {
+        method: "DELETE",
+    });
+    if (!response.ok) {
+        throw new Error(await toGameApiMessage(response, "release"));
+    }
+    bindingCompleted = false;
+    selectedController = null;
+    updateSelectedControllerText();
+    updateContinueState();
+    updateBindButtonUi();
+    updateReleaseButtonUi();
+    await loadAvailableControllers();
+    showControllerSuccess("Controller wurde freigegeben. Bitte wähle einen Controller aus.");
+    if (loadingState) {
+        loadingState.classList.add("d-none");
+    }
+}
+async function loadProfileData() {
+    if (!token || !profileUsername || !currentRfid) {
+        return;
+    }
+    me = await fetchMe(token);
+    profileUsername.textContent = me.username;
+    currentRfid.textContent = me.rfidTag && me.rfidTag.trim().length > 0
+        ? me.rfidTag
+        : "Keine RFID hinterlegt";
 }
 async function initialize() {
     if (!token) {
         redirectToLogin();
         return;
     }
+    localWebControllerId = getLocalWebControllerId();
     try {
-        setBusy(true);
-        me = await fetchMe(token);
-        if (profileUsername) {
-            profileUsername.textContent = me.username;
-        }
-        localWebControllerId = getLocalWebControllerId();
+        await loadProfileData();
         await registerLocalController();
+        const existingBinding = await loadExistingBinding();
+        if (existingBinding) {
+            applyExistingBinding(existingBinding);
+            showControllerSuccess("Dein Account ist bereits gebunden. Du kannst direkt zur Lobby weitergehen.");
+        }
         await loadAvailableControllers();
+        updateSelectedControllerText();
+        updateContinueState();
+        updateBindButtonUi();
+        updateReleaseButtonUi();
     }
     catch (error) {
-        const message = error instanceof Error ? error.message : "Initialisierung fehlgeschlagen.";
+        const message = error instanceof Error ? error.message : "Seite konnte nicht geladen werden.";
         if (shouldRedirectToLogin(message)) {
             redirectToLogin();
             return;
         }
-        showError(message);
-    }
-    finally {
-        setBusy(false);
+        showControllerError(message);
+        if (loadingState) {
+            loadingState.classList.add("d-none");
+        }
     }
 }
-if (profileUsername &&
-    errorBox &&
-    successBox &&
-    loadingState &&
-    emptyState &&
-    controllersList &&
-    selectedControllerText &&
-    bindControllerButton &&
-    refreshControllersButton) {
+if (refreshControllersButton) {
     refreshControllersButton.addEventListener("click", async () => {
         try {
-            setBusy(true);
+            setControllerBusy(true);
             await loadAvailableControllers();
         }
         catch (error) {
             const message = error instanceof Error ? error.message : "Controller konnten nicht geladen werden.";
-            showError(message);
+            showControllerError(message);
+            if (loadingState) {
+                loadingState.classList.add("d-none");
+            }
         }
         finally {
-            setBusy(false);
+            setControllerBusy(false);
         }
     });
+}
+if (bindControllerButton) {
     bindControllerButton.addEventListener("click", async () => {
         try {
-            setBusy(true);
+            setControllerBusy(true);
             await bindSelectedController();
-            showSuccess("Controller erfolgreich gebunden. Weiterleitung zur Lobby...");
-            setTimeout(() => {
-                redirectToLobby();
-            }, 800);
         }
         catch (error) {
             const message = error instanceof Error ? error.message : "Controller konnte nicht gebunden werden.";
-            showError(message);
+            showControllerError(message);
         }
         finally {
-            setBusy(false);
+            setControllerBusy(false);
+            updateContinueState();
+            updateBindButtonUi();
         }
     });
-    initialize();
 }
+if (releaseControllerButton) {
+    releaseControllerButton.addEventListener("click", async () => {
+        try {
+            setControllerBusy(true);
+            await releaseBoundController();
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : "Controller konnte nicht freigegeben werden.";
+            showControllerError(message);
+        }
+        finally {
+            setControllerBusy(false);
+            updateContinueState();
+            updateBindButtonUi();
+            updateReleaseButtonUi();
+        }
+    });
+}
+if (continueToLobbyButton) {
+    continueToLobbyButton.addEventListener("click", () => {
+        if (bindingCompleted) {
+            redirectToLobby();
+        }
+    });
+}
+if (rfidForm &&
+    rfidInput &&
+    currentRfid &&
+    saveRfidButton &&
+    clearRfidButton &&
+    rfidErrorBox &&
+    rfidSuccessBox) {
+    rfidForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const normalizedRfid = normalizeRfidTag(rfidInput.value);
+        rfidInput.value = normalizedRfid;
+        rfidErrorBox.classList.add("d-none");
+        rfidErrorBox.textContent = "";
+        rfidSuccessBox.classList.add("d-none");
+        rfidSuccessBox.textContent = "";
+        if (!rfidForm.checkValidity()) {
+            rfidForm.classList.add("was-validated");
+            return;
+        }
+        if (!token) {
+            redirectToLogin();
+            return;
+        }
+        setRfidBusy(true);
+        try {
+            await setMyRfid(token, normalizedRfid);
+            await loadProfileData();
+            showRfidSuccess("RFID wurde erfolgreich gespeichert.");
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : "RFID konnte nicht gespeichert werden.";
+            if (shouldRedirectToLogin(message)) {
+                redirectToLogin();
+                return;
+            }
+            showRfidError(message);
+        }
+        finally {
+            setRfidBusy(false);
+        }
+    });
+    clearRfidButton.addEventListener("click", async () => {
+        const hadRfidBefore = currentRfid.textContent.trim() !== "Keine RFID hinterlegt";
+        rfidErrorBox.classList.add("d-none");
+        rfidErrorBox.textContent = "";
+        rfidSuccessBox.classList.add("d-none");
+        rfidSuccessBox.textContent = "";
+        if (!token) {
+            redirectToLogin();
+            return;
+        }
+        setRfidBusy(true);
+        try {
+            await clearMyRfid(token);
+            rfidInput.value = "";
+            rfidForm.classList.remove("was-validated");
+            await loadProfileData();
+            showRfidSuccess(hadRfidBefore ? "RFID wurde entfernt." : "Es war keine RFID hinterlegt.");
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : "RFID konnte nicht entfernt werden.";
+            if (shouldRedirectToLogin(message)) {
+                redirectToLogin();
+                return;
+            }
+            showRfidError(message);
+        }
+        finally {
+            setRfidBusy(false);
+        }
+    });
+}
+void initialize();
 //# sourceMappingURL=idp-controller-select.js.map
