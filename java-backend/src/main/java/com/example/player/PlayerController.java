@@ -27,6 +27,7 @@ public class PlayerController implements HttpController {
         router.post("/api/controllers/register").handler(this::handleRegisterController);
         router.get("/api/controllers/available").handler(this::handleGetAvailableControllers);
         router.post("/api/players/bind").handler(this::handleBindController);
+        router.delete("/api/players/bind/:userId").handler(this::handleUnbindController);
         router.get("/api/lobby/status").handler(this::handleLobbyStatus);
     }
 
@@ -87,6 +88,19 @@ public class PlayerController implements HttpController {
                 .setStatusCode(200)
                 .putHeader("content-type", "application/json")
                 .end(toBindingJson(binding).encode());
+        } catch (RuntimeException ex) {
+            handleError(ctx, ex);
+        }
+    }
+
+    private void handleUnbindController(RoutingContext ctx) {
+        try {
+            var userId = ctx.pathParam("userId");
+            playerService.unbindController(userId);
+
+            ctx.response()
+                .setStatusCode(204)
+                .end();
         } catch (RuntimeException ex) {
             handleError(ctx, ex);
         }
