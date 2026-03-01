@@ -1,5 +1,8 @@
-import { LOBBY_API_BASE, qs, qsa, readStorage, writeStorage, clearStorageKey,
-fetchJson, postJson, escapeHtml, } from "./util.js";
+import { API_BASE, qs, qsa, readStorage, writeStorage, clearStorageKey,
+getCheckboxValues, fetchJson, postJson, escapeHtml, } from "./util.js";
+
+// API base URL for lobby-related requests
+const LOBBY_API_BASE = `${API_BASE}/lobby`;
 
 // state of the lobby page
 const state = {
@@ -75,7 +78,14 @@ function registerEvents() {
     });
 
     ui.startButton.addEventListener("click", async () => {
-        setLobbyStatus("Spielstart ist aktuell noch nicht an die DB-API angebunden.");
+        try {
+            await sendLobbyConfig();
+            const response = await postJson(`${LOBBY_API_BASE}/start`, {});
+            await refreshLobby();
+            setLobbyStatus(response.message || "Spiel gestartet.");
+        } catch (error) {
+            setLobbyStatus(error.message || "Spiel konnte nicht gestartet werden.");
+        }
     });
 
     ui.logoutButton.addEventListener("click", () => {
@@ -92,7 +102,7 @@ function registerEvents() {
 
     if (ui.highscoresButton) {
         ui.highscoresButton.addEventListener("click", () => {
-            window.alert("Highscores folgen im naechsten Schritt.");
+            window.location.href = "../public/highscore.html";
         });
     }
 }
@@ -129,7 +139,7 @@ async function joinLobby() {
 // Refresh the lobby state from the API and update the UI
 async function refreshLobby() {
     const lobby = await fetchJson(`${LOBBY_API_BASE}/state`);
-
+    if (lobby.config) { applyConfigToForm(lobby.config); }
     renderPlayers(lobby.players || []);
 }
 
@@ -155,7 +165,21 @@ async function loadCategories() {
     }
 }
 
-// ---------- Rendering ----------
+// send the current lobby configuration to the backend
+async function sendLobbyConfig() {
+    // get the selected categories and difficulties from the form controls and send them to the API
+    await postJson(`${LOBBY_API_BASE}/config`, {
+        // identify who is sending the config update
+        playerId: state.player.id ? Number(state.player.id) : null,
+        config: {
+            questionCount: state.selectedQuestionCount,
+            categories: getCheckboxValues(ui.categoryList),
+            difficulties: getCheckboxValues(ui.difficultyList),
+        },
+    });
+}
+
+// show all players in the lobby with their ready status and details
 function renderPlayers(players) {
     ui.playerList.innerHTML = "";
 
@@ -200,6 +224,30 @@ function renderPlayers(players) {
         row.append(left, status);
         ui.playerList.append(row);
     }
+}
+
+// Apply the lobby configuration to the form controls.
+function applyConfigToForm(config) {
+    if (config.questionCount) {
+        // Update the state with the question count from the config
+        state.selectedQuestionCount = Number(config.questionCount);
+    }
+    // Update the active state of the question
+    qsa("#modeRow .pill").forEach((pill) => {
+        pill.classList.toggle("active", Number(pill.dataset.mode) === state.selectedQuestionCount);
+    });
+
+    // Update the category checkboxes based on the config
+    const selectedCategories = new Set(config.categories || []);
+    ui.categoryList.querySelectorAll("input[type='checkbox']").forEach((input) => {
+        input.checked = selectedCategories.has(input.value);
+    });
+
+    // Update the difficulty checkboxes based on the config
+    const selectedDifficulties = new Set(config.difficulties || []);
+    ui.difficultyList.querySelectorAll("input[type='checkbox']").forEach((input) => {
+        input.checked = selectedDifficulties.has(input.value);
+    });
 }
 
 // ensure the player has a name, either from storage or by asking the user
