@@ -1,5 +1,5 @@
-// Lobby backend base URL.
-export const LOBBY_API_BASE = "http://localhost/api/lobby";
+// api base URL for all requests
+export const API_BASE = "http://localhost/api";
 
 // DOM query helpers.
 export const qs = (s) => document.querySelector(s);
