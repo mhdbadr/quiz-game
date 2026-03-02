@@ -1,19 +1,6 @@
-import { qs, readStorage, escapeHtml } from "./util.js";
+import { API_BASE, qs, readStorage, escapeHtml, fetchJson } from "./util.js";
 
-// if server connection is not yet established, show a fallback question
-const FALLBACK_QUESTION = {
-    index: 1,
-    total: 1,
-    text: "Das Spiel wurde gestartet. Diese Fragenseite ist jetzt eingebunden.",
-    category: "Allgemein",
-    difficulty: "medium",
-    answers: [
-        "Antwort A",
-        "Antwort B",
-        "Antwort C",
-        "Antwort D",
-    ],
-};
+const GAME_API_BASE = `${API_BASE}/game`;
 
 // select all UI elements
 const ui = {
@@ -27,14 +14,20 @@ const ui = {
     backButton: qs("#backBtn"),
 };
 
-// initialize the question page
-initializeQuestionPage();
+initializeQuestionPage().catch((error) => {
+    ui.statusLine.textContent = error.message || "Frage konnte nicht geladen werden.";
+    ui.questionText.textContent = "Keine Frage verfuegbar.";
+    ui.metaLine.textContent = "Kategorie: - | Schwierigkeit: -";
+    ui.answers.innerHTML = "";
+});
 
-function initializeQuestionPage() {
+// Initialize the question page
+async function initializeQuestionPage() {
     renderCurrentPlayer();
-    renderQuestion(FALLBACK_QUESTION);
     registerEvents();
-    startLocalTimer(30);
+    const question = await loadCurrentQuestion();
+    renderQuestion(question);
+    startLocalTimer(Number(question.remainingSeconds || 30));
 }
 
 // set up event listeners for UI interactions
@@ -51,11 +44,15 @@ function renderCurrentPlayer() {
     ui.meName.innerHTML = `<b>${escapeHtml(playerName)}</b>`;
 }
 
-// show the fallback question until the server sends the real one
+async function loadCurrentQuestion() {
+    return fetchJson(`${GAME_API_BASE}/current-question`);
+}
+
+// show the question loaded from the backend
 function renderQuestion(question) {
     // update the UI with the question details
-    ui.progressTitle.textContent = `Frage ${question.index}/${question.total}`;
-    ui.questionText.textContent = question.text;
+    ui.progressTitle.textContent = `Frage ${question.questionIndex}/${question.totalQuestions}`;
+    ui.questionText.textContent = question.questionText;
     ui.metaLine.textContent = `Kategorie: ${question.category} | Schwierigkeit: ${question.difficulty}`;
     ui.statusLine.textContent = "Waehle eine Antwort aus.";
     ui.answers.innerHTML = "";
@@ -65,11 +62,11 @@ function renderQuestion(question) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "answer-btn";
-        button.innerHTML = `<span class="answer-key">${String.fromCharCode(65 + index)}</span><span>${escapeHtml(answer)}</span>`;
+        button.innerHTML = `<span class="answer-key">${escapeHtml(answer.key || String.fromCharCode(65 + index))}</span><span>${escapeHtml(answer.text || "")}</span>`;
         button.addEventListener("click", () => {
             ui.answers.querySelectorAll(".answer-btn").forEach((item) => item.classList.remove("selected"));
             button.classList.add("selected");
-            ui.statusLine.textContent = `Antwort ${String.fromCharCode(65 + index)} ausgewaehlt.`;
+            ui.statusLine.textContent = `Antwort ${escapeHtml(answer.key || String.fromCharCode(65 + index))} ausgewaehlt.`;
         });
         ui.answers.append(button);
     });
