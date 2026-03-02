@@ -83,6 +83,7 @@ function registerEvents() {
             const response = await postJson(`${LOBBY_API_BASE}/start`, {});
             await refreshLobby();
             setLobbyStatus(response.message || "Spiel gestartet.");
+            window.location.href = "../public/question.html";
         } catch (error) {
             setLobbyStatus(error.message || "Spiel konnte nicht gestartet werden.");
         }
