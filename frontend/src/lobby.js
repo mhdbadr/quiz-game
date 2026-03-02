@@ -11,6 +11,7 @@ const state = {
         name: readStorage("lobby.playerName"),
     },
     selectedQuestionCount: 5,
+    preserveLocalConfig: false,
 };
 
 // references to the elements
@@ -57,6 +58,9 @@ async function initializeLobbyPage() {
 // Event listeners for the lobby page controls.
 function registerEvents() {
     ui.modeRow.addEventListener("click", onModeClick);
+    // Listen for changes on the category and difficulty checkboxes to update the lobby config
+    ui.categoryList.addEventListener("change", onConfigInputChange);
+    ui.difficultyList.addEventListener("change", onConfigInputChange);
 
     ui.refreshButton.addEventListener("click", async () => {
         await refreshLobby();
@@ -119,6 +123,13 @@ function onModeClick(event) {
     qsa("#modeRow .pill").forEach((pill) => pill.classList.remove("active"));
     clickedPill.classList.add("active");
     state.selectedQuestionCount = Number(clickedPill.dataset.mode);
+    state.preserveLocalConfig = true;
+}
+
+function onConfigInputChange(event) {
+    if (!event.target.matches("input[type='checkbox']")) return;
+
+    state.preserveLocalConfig = true;
 }
 
 // add the player to the lobby via the database API
@@ -140,7 +151,9 @@ async function joinLobby() {
 // Refresh the lobby state from the API and update the UI
 async function refreshLobby() {
     const lobby = await fetchJson(`${LOBBY_API_BASE}/state`);
-    if (lobby.config) { applyConfigToForm(lobby.config); }
+    if (lobby.config && !state.preserveLocalConfig) {
+        applyConfigToForm(lobby.config);
+    }
     renderPlayers(lobby.players || []);
 }
 
@@ -169,7 +182,7 @@ async function loadCategories() {
 // send the current lobby configuration to the backend
 async function sendLobbyConfig() {
     // get the selected categories and difficulties from the form controls and send them to the API
-    await postJson(`${LOBBY_API_BASE}/config`, {
+    return postJson(`${LOBBY_API_BASE}/config`, {
         // identify who is sending the config update
         playerId: state.player.id ? Number(state.player.id) : null,
         config: {
