@@ -27,7 +27,7 @@ public class MainVerticle extends AbstractVerticle {
     public void start(Promise<Void> startPromise) {
         setupJDBCPool();
 
-        GameStateManager.getInstance(vertx);
+        GameStateManager gameStateManager = GameStateManager.getInstance(vertx);
 
         MqttVerticle mqtt = new MqttVerticle();
         HttpServerVerticle http = new HttpServerVerticle();
@@ -35,7 +35,7 @@ public class MainVerticle extends AbstractVerticle {
         vertx.deployVerticle(mqtt);
         vertx.deployVerticle(http);
 
-        setupHttpVerticle(http);
+        setupHttpVerticle(http, gameStateManager);
 
         logger.info("🚀 Alle Verticles und GameStateManager gestartet.");
 
@@ -54,7 +54,7 @@ public class MainVerticle extends AbstractVerticle {
         DatabaseClient.initialize(vertx, config);
     }
 
-    private void setupHttpVerticle(HttpServerVerticle httpVerticle) {
+    private void setupHttpVerticle(HttpServerVerticle httpVerticle, GameStateManager gameStateManager) {
 
         final List<HttpController> controllers = List.of(
                 new ObjectController(vertx),
@@ -63,6 +63,7 @@ public class MainVerticle extends AbstractVerticle {
         );
 
         controllers.forEach(it -> it.registerRoutes(httpVerticle.router));
+        gameStateManager.registerRoutes(httpVerticle.router);
     }
 
     public static void main(String[] args) {
