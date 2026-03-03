@@ -140,14 +140,14 @@ function updateBindButtonUi(): void {
 
   if (bindingCompleted) {
     bindControllerButton.innerHTML = '<i class="fa-solid fa-check me-2"></i>Bereits gebunden';
-    bindControllerButton.classList.remove("btn-success");
+    bindControllerButton.classList.remove("btn-primary");
     bindControllerButton.classList.add("btn-outline-secondary");
     return;
   }
 
   bindControllerButton.innerHTML = defaultBindButtonHtml;
   bindControllerButton.classList.remove("btn-outline-secondary");
-  bindControllerButton.classList.add("btn-success");
+  bindControllerButton.classList.add("btn-primary");
 }
 
 function updateReleaseButtonUi(): void {
@@ -267,7 +267,7 @@ function renderControllers(controllers: ControllerItem[]): void {
     right.className = "d-flex flex-column align-items-end gap-1";
 
     const availabilityBadge = document.createElement("span");
-    availabilityBadge.className = "badge rounded-pill text-bg-success";
+    availabilityBadge.className = "badge rounded-pill text-bg-primary";
     availabilityBadge.textContent = "Verfügbar";
     right.appendChild(availabilityBadge);
 

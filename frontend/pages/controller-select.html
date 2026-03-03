@@ -26,14 +26,14 @@
         }
 
         .controller-item:hover {
-            border-color: #198754;
-            background: #f6fff9;
+            border-color: #0d6efd;
+            background: #f5f9ff;
         }
 
         .controller-item.active {
-            border-color: #198754;
-            box-shadow: 0 0 0 0.2rem rgba(25, 135, 84, 0.12);
-            background: #f2fff7;
+            border-color: #0d6efd;
+            box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.12);
+            background: #eef4ff;
         }
 
         .section-card {
@@ -56,12 +56,12 @@
         <div class="col-12 col-sm-11 col-md-10 col-lg-8 col-xl-7">
 
             <div class="card shadow-sm border-0">
-                <div class="bg-success rounded-top" style="height: 8px;"></div>
+                <div class="bg-primary rounded-top" style="height: 8px;"></div>
 
                 <div class="card-body p-4 p-lg-5">
                     <div class="text-center mb-4">
                         <div class="mb-2">
-                            <i class="fa-solid fa-sliders text-success fs-2"></i>
+                            <i class="fa-solid fa-sliders text-primary fs-2"></i>
                         </div>
                         <h1 class="h3 mb-1">Controller-Konfiguration</h1>
                         <p class="text-muted mb-0">Angemeldet als <strong id="profileUsername">-</strong></p>
@@ -79,7 +79,7 @@
                         </div>
 
                         <div id="controllerError" class="alert alert-danger d-none" role="alert"></div>
-                        <div id="controllerSuccess" class="alert alert-success d-none" role="alert"></div>
+                        <div id="controllerSuccess" class="alert alert-primary d-none" role="alert"></div>
 
                         <div id="loadingState" class="text-muted small mb-2">Controller werden geladen...</div>
                         <div id="emptyState" class="alert alert-warning d-none" role="alert">
@@ -96,7 +96,7 @@
 
                         <div class="row g-2">
                                 <div class="col-12 col-sm-6">
-                                    <button type="button" class="btn btn-success fw-semibold btn-action w-100" id="bindControllerButton" disabled>
+                                    <button type="button" class="btn btn-primary fw-semibold btn-action w-100" id="bindControllerButton" disabled>
                                         <i class="fa-solid fa-link me-2"></i>Controller binden
                                     </button>
                                 </div>
@@ -117,7 +117,7 @@
                         </div>
 
                         <div id="rfidError" class="alert alert-danger d-none" role="alert"></div>
-                        <div id="rfidSuccess" class="alert alert-success d-none" role="alert"></div>
+                        <div id="rfidSuccess" class="alert alert-primary d-none" role="alert"></div>
 
                         <div class="section-card p-3 mb-3">
                             <div class="small text-muted mb-1">Aktuell hinterlegte RFID</div>
@@ -146,7 +146,7 @@
 
                             <div class="row g-2">
                                 <div class="col-12 col-sm-6">
-                                    <button type="submit" class="btn btn-outline-success w-100 fw-semibold btn-action" id="saveRfidButton">
+                                    <button type="submit" class="btn btn-outline-primary w-100 fw-semibold btn-action" id="saveRfidButton">
                                         <i class="fa-solid fa-floppy-disk me-2"></i>RFID speichern
                                     </button>
                                 </div>
@@ -166,7 +166,7 @@
                             <a href="./login.html" class="btn btn-outline-secondary fw-semibold btn-action flex-fill">
                                 <i class="fa-solid fa-arrow-left me-2"></i>Zurück
                             </a>
-                            <button type="button" class="btn btn-success fw-semibold btn-action flex-fill" id="continueToLobbyButton" disabled>
+                            <button type="button" class="btn btn-primary fw-semibold btn-action flex-fill" id="continueToLobbyButton" disabled>
                                 <i class="fa-solid fa-arrow-right me-2"></i>Weiter zur Lobby
                             </button>
                         </div>
