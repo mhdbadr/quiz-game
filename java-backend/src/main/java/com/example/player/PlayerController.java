@@ -12,14 +12,28 @@ import io.vertx.ext.web.RoutingContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
 public class PlayerController implements HttpController {
 
     private static final Logger logger = LoggerFactory.getLogger(PlayerController.class);
+    private static final String TOKEN_TYPE_BEARER = "Bearer";
+    private static final String DEFAULT_IDP_AUTH_ME_URL = "http://idp:8080/api/v1/auth/me";
 
     private final PlayerService playerService;
+    private final HttpClient httpClient;
+    private final String idpAuthMeUrl;
 
     public PlayerController(Vertx vertx) {
         this.playerService = new PlayerService();
+        this.httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(2))
+            .build();
+        this.idpAuthMeUrl = resolveIdpAuthMeUrl();
     }
 
     @Override
@@ -71,14 +85,19 @@ public class PlayerController implements HttpController {
 
     private void handleBindController(RoutingContext ctx) {
         try {
+            var authorizedUser = resolveAuthorizedUser(ctx);
+            if (authorizedUser == null) {
+                return;
+            }
+
             var body = ctx.body().asJsonObject();
             if (body == null) {
                 throw new PlayerService.BadRequestException("Request body is required");
             }
 
             var request = new BindControllerRequest();
-            request.setUserId(body.getString("userId"));
-            request.setUsername(body.getString("username"));
+            request.setUserId(authorizedUser.userId());
+            request.setUsername(authorizedUser.username());
             request.setControllerId(body.getString("controllerId"));
             request.setControllerType(body.getString("controllerType"));
 
@@ -95,8 +114,23 @@ public class PlayerController implements HttpController {
 
     private void handleUnbindController(RoutingContext ctx) {
         try {
+            var authorizedUser = resolveAuthorizedUser(ctx);
+            if (authorizedUser == null) {
+                return;
+            }
+
             var userId = ctx.pathParam("userId");
-            playerService.unbindController(userId);
+            if (userId == null || userId.isBlank()) {
+                throw new PlayerService.BadRequestException("userId is required");
+            }
+
+            var normalizedUserId = userId.trim();
+            if (!authorizedUser.userId().equals(normalizedUserId)) {
+                forbidden(ctx, "You can only unbind your own controller.");
+                return;
+            }
+
+            playerService.unbindController(authorizedUser.userId());
 
             ctx.response()
                 .setStatusCode(204)
@@ -121,6 +155,96 @@ public class PlayerController implements HttpController {
         } catch (RuntimeException ex) {
             handleError(ctx, ex);
         }
+    }
+
+    private String resolveIdpAuthMeUrl() {
+        var explicit = System.getenv("IDP_AUTH_ME_URL");
+        if (explicit != null && !explicit.isBlank()) {
+            return explicit.trim();
+        }
+
+        var idpBaseUrl = System.getenv("IDP_BASE_URL");
+        if (idpBaseUrl != null && !idpBaseUrl.isBlank()) {
+            return idpBaseUrl.replaceAll("/+$", "") + "/auth/me";
+        }
+
+        return DEFAULT_IDP_AUTH_ME_URL;
+    }
+
+    private AuthorizedUser resolveAuthorizedUser(RoutingContext ctx) {
+        var authorization = ctx.request().getHeader("Authorization");
+        if (authorization == null || !authorization.startsWith(TOKEN_TYPE_BEARER + " ")) {
+            unauthorized(ctx, "Authorization header missing or invalid.");
+            return null;
+        }
+
+        var token = authorization.substring(TOKEN_TYPE_BEARER.length()).trim();
+        if (token.isBlank()) {
+            unauthorized(ctx, "Authorization header missing or invalid.");
+            return null;
+        }
+
+        var request = HttpRequest.newBuilder()
+            .uri(URI.create(idpAuthMeUrl))
+            .timeout(Duration.ofSeconds(3))
+            .header("Authorization", TOKEN_TYPE_BEARER + " " + token)
+            .GET()
+            .build();
+
+        try {
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                var body = new JsonObject(response.body());
+                var userId = body.getString("id");
+                var username = body.getString("username");
+
+                if (userId == null || userId.isBlank() || username == null || username.isBlank()) {
+                    logger.warn("IDP /auth/me response missing required fields: {}", response.body());
+                    unauthorized(ctx, "Unable to resolve authorized user.");
+                    return null;
+                }
+
+                return new AuthorizedUser(userId.trim(), username.trim());
+            }
+
+            if (response.statusCode() == 401 || response.statusCode() == 403) {
+                unauthorized(ctx, "Unauthorized");
+                return null;
+            }
+
+            logger.warn("IDP /auth/me returned status {} with body {}", response.statusCode(), response.body());
+            unauthorized(ctx, "Unable to verify access token.");
+            return null;
+        } catch (Exception ex) {
+            logger.error("Failed to call IDP /auth/me endpoint", ex);
+            unauthorized(ctx, "Authentication service unavailable.");
+            return null;
+        }
+    }
+
+    private void unauthorized(RoutingContext ctx, String message) {
+        if (ctx.response().ended()) {
+            return;
+        }
+
+        ctx.response()
+            .setStatusCode(401)
+            .putHeader("content-type", "application/json")
+            .end(new JsonObject().put("message", message).encode());
+    }
+
+    private void forbidden(RoutingContext ctx, String message) {
+        if (ctx.response().ended()) {
+            return;
+        }
+
+        ctx.response()
+            .setStatusCode(403)
+            .putHeader("content-type", "application/json")
+            .end(new JsonObject().put("message", message).encode());
+    }
+
+    private record AuthorizedUser(String userId, String username) {
     }
 
     private JsonObject toControllerJson(ControllerInfo controller) {

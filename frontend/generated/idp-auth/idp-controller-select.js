@@ -373,10 +373,11 @@ async function bindSelectedController() {
     }
     const response = await requestGameApi("/players/bind", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
-            userId: me.id,
-            username: me.username,
             controllerId: selectedController.controllerId,
             controllerType: selectedController.controllerType,
         }),
@@ -417,6 +418,9 @@ async function releaseBoundController() {
     }
     const response = await requestGameApi("/players/bind/" + encodeURIComponent(me.id), {
         method: "DELETE",
+        headers: {
+            Authorization: `Bearer ${token}`,
+        },
     });
     if (!response.ok) {
         throw new Error(await toGameApiMessage(response, "release"));
