@@ -327,7 +327,7 @@ function getLocalWebControllerId(): string {
 }
 
 async function extractMessage(response: Response): Promise<string> {
-  const body = (await response.text()).trim();
+  const body = (await response.clone().text()).trim();
   if (!body) {
     return "";
   }

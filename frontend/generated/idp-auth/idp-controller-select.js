@@ -243,7 +243,7 @@ function getLocalWebControllerId() {
     return generated;
 }
 async function extractMessage(response) {
-    const body = (await response.text()).trim();
+    const body = (await response.clone().text()).trim();
     if (!body) {
         return "";
     }
