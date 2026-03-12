@@ -45,6 +45,8 @@ public class GameStateManager {
         router.get("/api/game/current-question").handler(this::handleCurrentQuestion);
         // Endpoint to validate and save one answer
         router.post("/api/game/answer").handler(this::handleAnswer);
+        // Endpoint to finish the session after the last question
+        router.post("/api/game/finish").handler(this::handleFinishGame);
         // Endpoint to move to the next question
         router.post("/api/game/next-question").handler(this::handleNextQuestion);
     }
@@ -111,6 +113,28 @@ public class GameStateManager {
                 return;
             }
 
+            HttpResponseUtil.respondJson(ctx, 200, result.result());
+        });
+    }
+
+    // Finish the current game after the last evaluation screen.
+    private void handleFinishGame(RoutingContext ctx) {
+        JsonObject body = ctx.body().asJsonObject();
+        if (body == null) {
+            HttpResponseUtil.respondError(ctx, 400, "Spieldaten fehlen.");
+            return;
+        }
+
+        Long sessionId = body.getLong("sessionId");
+        gameService.finishSession(sessionId, result -> {
+            if (result.failed()) {
+                logger.error("Spiel konnte nicht beendet werden.", result.cause());
+                HttpResponseUtil.respondError(ctx, 400, result.cause().getMessage());
+                return;
+            }
+
+            currentSequence.clear();
+            currentQuestionIndex = 1;
             HttpResponseUtil.respondJson(ctx, 200, result.result());
         });
     }
