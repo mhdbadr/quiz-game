@@ -8,450 +8,699 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.jdbcclient.JDBCPool;
 import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.Tuple;
 
 import java.util.Iterator;
 
 public class LobbyDbService {
-    private final JDBCPool jdbcPool;
+    private static final String FIND_LOBBY_SQL = """
+            SELECT id
+            FROM game_sessions
+            WHERE state = 'LOBBY'
+            ORDER BY id DESC
+            LIMIT 1
+            """;
+
+    private static final String CREATE_LOBBY_SQL = """
+            INSERT INTO game_sessions (round_length, state)
+            VALUES ('Q5', 'LOBBY')
+            """;
+
+    private static final String LOAD_CONFIG_SQL = """
+            SELECT round_length, allow_easy, allow_medium, allow_hard
+            FROM game_sessions
+            WHERE id = ?
+            LIMIT 1
+            """;
+
+    private static final String LOAD_CATEGORIES_SQL = """
+            SELECT c.name
+            FROM game_session_categories gsc
+            JOIN categories c ON c.id = gsc.category_id
+            WHERE gsc.game_session_id = ?
+            ORDER BY c.id ASC
+            """;
+
+    // This query builds the full player list for the lobby screen.
+    // Important:
+    // - all users stay visible
+    // - "ready" is only true for players inside the current lobby
+    // - players with an OFFLINE controller are marked as disconnected
+    // - the best highscore is shown as the score column
+    private static final String LOAD_PLAYERS_SQL = """
+            SELECT u.id AS user_id,
+                   COALESCE(u.display_name, u.username) AS username,
+                   CASE
+                       WHEN gsp.user_id IS NOT NULL
+                            AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
+                       THEN gsp.is_ready
+                       ELSE 0
+                   END AS is_ready,
+                   ctrl.controller_id AS controller_id,
+                   CASE
+                       WHEN ctrl.status = 'OFFLINE' THEN 1
+                       ELSE 0
+                   END AS disconnected,
+                   COALESCE(score.best_points, 0) AS score
+            FROM users u
+            LEFT JOIN game_session_players gsp
+                ON gsp.user_id = u.id
+               AND gsp.game_session_id = ?
+            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
+            LEFT JOIN (
+                SELECT user_id, MAX(total_points) AS best_points
+                FROM highscores
+                GROUP BY user_id
+            ) score ON score.user_id = u.id
+            ORDER BY
+                CASE
+                    WHEN gsp.user_id IS NOT NULL
+                         AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE') THEN 0
+                    ELSE 1
+                END,
+                username ASC
+            """;
+
+    private static final String FIND_USER_SQL = """
+            SELECT id
+            FROM users
+            WHERE username = ?
+            LIMIT 1
+            """;
+
+    private static final String CREATE_USER_SQL = """
+            INSERT INTO users (username, password_hash, display_name)
+            VALUES (?, ?, ?)
+            """;
+
+    private static final String JOIN_LOBBY_SQL = """
+            INSERT IGNORE INTO game_session_players (game_session_id, user_id, is_ready)
+            VALUES (?, ?, 0)
+            """;
+
+    private static final String TOGGLE_READY_SQL = """
+            UPDATE game_session_players
+            SET is_ready = CASE WHEN is_ready = 1 THEN 0 ELSE 1 END
+            WHERE game_session_id = ? AND user_id = ?
+            """;
+
+    private static final String SAVE_CONFIG_SQL = """
+            UPDATE game_sessions
+            SET round_length = ?, allow_easy = ?, allow_medium = ?, allow_hard = ?
+            WHERE id = ?
+            """;
+
+    private static final String DELETE_CATEGORIES_SQL = """
+            DELETE FROM game_session_categories
+            WHERE game_session_id = ?
+            """;
+
+    private static final String ADD_CATEGORY_SQL = """
+            INSERT IGNORE INTO game_session_categories (game_session_id, category_id)
+            SELECT ?, id
+            FROM categories
+            WHERE name = ?
+            """;
+
+    // A player blocks the game start when:
+    // - the player is not disconnected
+    // - and the player is not ready yet
+    private static final String NOT_READY_SQL = """
+            SELECT COUNT(*) AS count_value
+            FROM users u
+            LEFT JOIN game_session_players gsp
+                ON gsp.user_id = u.id
+               AND gsp.game_session_id = ?
+            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
+            WHERE (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
+              AND (gsp.user_id IS NULL OR gsp.is_ready = 0)
+            """;
+
+    // Counts how many questions match the current lobby config
+    // Only questions from the selected categories are counted
+    // The selected difficulty flags decide which difficulty values are allowed
+    private static final String MATCHING_QUESTIONS_SQL = """
+            SELECT gs.round_length, COUNT(q.id) AS count_value
+            FROM game_sessions gs
+            LEFT JOIN game_session_categories gsc ON gsc.game_session_id = gs.id
+            LEFT JOIN questions q ON q.category_id = gsc.category_id
+                AND q.is_active = 1
+                AND (
+                    (gs.allow_easy = 1 AND q.difficulty = 'EASY') OR
+                    (gs.allow_medium = 1 AND q.difficulty = 'MEDIUM') OR
+                    (gs.allow_hard = 1 AND q.difficulty = 'HARD')
+                )
+            WHERE gs.id = ?
+            GROUP BY gs.id, gs.round_length
+            """;
+
+    private static final String DELETE_SESSION_QUESTIONS_SQL = """
+            DELETE FROM game_session_questions
+            WHERE game_session_id = ?
+            """;
+
+    // When the game starts, the session gets a fixed random question set
+    private static final String SAVE_SESSION_QUESTIONS_SQL = """
+            INSERT INTO game_session_questions (game_session_id, question_index, question_id)
+            SELECT ?, picked.question_index, picked.question_id
+            FROM (
+                SELECT q.id AS question_id,
+                       ROW_NUMBER() OVER (ORDER BY RAND()) AS question_index
+                FROM game_sessions gs
+                JOIN game_session_categories gsc ON gsc.game_session_id = gs.id
+                JOIN questions q ON q.category_id = gsc.category_id
+                WHERE gs.id = ?
+                  AND q.is_active = 1
+                  AND (
+                      (gs.allow_easy = 1 AND q.difficulty = 'EASY') OR
+                      (gs.allow_medium = 1 AND q.difficulty = 'MEDIUM') OR
+                      (gs.allow_hard = 1 AND q.difficulty = 'HARD')
+                  )
+                ORDER BY RAND()
+                LIMIT ?
+            ) picked
+            """;
+
+    private static final String START_GAME_SQL = """
+            UPDATE game_sessions
+            SET state = 'COUNTDOWN', started_at = NOW()
+            WHERE id = ?
+            """;
+
+    private final JDBCPool db;
 
     public LobbyDbService() {
-        this.jdbcPool = DatabaseClient.getInstance();
+        this.db = DatabaseClient.getInstance();
     }
 
-    // Fetch all category names from the database
+    // The frontend needs the category names in a stable order.
     public void fetchCategories(Handler<AsyncResult<JsonArray>> handler) {
-        jdbcPool.query("SELECT name FROM categories ORDER BY id ASC").execute(req -> {
-            if (req.failed()) {
-                handler.handle(Future.failedFuture(req.cause()));
+        db.query("SELECT name FROM categories ORDER BY id ASC").execute(query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
                 return;
             }
 
-            JsonArray categories = new JsonArray();
-            for (Row row : req.result()) {
-                categories.add(row.getString("name"));
+            JsonArray list = new JsonArray();
+            for (Row row : query.result()) {
+                list.add(row.getString("name"));
             }
-            handler.handle(Future.succeededFuture(categories));
+            handler.handle(Future.succeededFuture(list));
         });
     }
 
-    // Fetch the full lobby state including config and all players
+    // return current lobby state, config and player list
     public void fetchLobbyState(Handler<AsyncResult<JsonObject>> handler) {
-        findOrCreateLobbySession(sessionRes -> {
-            if (sessionRes.failed()) {
-                handler.handle(Future.failedFuture(sessionRes.cause()));
+        getLobbyId(lobby -> {
+            if (lobby.failed()) {
+                handler.handle(Future.failedFuture(lobby.cause()));
                 return;
             }
 
-            Long sessionId = sessionRes.result();
-            loadSessionConfig(sessionId, configRes -> {
-                if (configRes.failed()) {
-                    handler.handle(Future.failedFuture(configRes.cause()));
+            Long lobbyId = lobby.result();
+            loadConfig(lobbyId, config -> {
+                if (config.failed()) {
+                    handler.handle(Future.failedFuture(config.cause()));
                     return;
                 }
 
-                // Show every known user in the lobby list.
-                String sql = """
-                        SELECT u.id AS user_id,
-                            COALESCE(u.display_name, u.username) AS username,
-                            CASE
-                                WHEN gsp.user_id IS NOT NULL
-                                     AND (c.status IS NULL OR c.status <> 'OFFLINE')
-                                THEN gsp.is_ready
-                                ELSE 0
-                            END AS is_ready,
-                            c.controller_id AS controller_id,
-                            CASE
-                                WHEN c.status = 'OFFLINE' THEN 1
-                                ELSE 0
-                            END AS disconnected,
-                            COALESCE(h.best_points, 0) AS score
-                        FROM users u
-                        LEFT JOIN game_session_players gsp
-                            ON gsp.user_id = u.id
-                           AND gsp.game_session_id = ?
-                        LEFT JOIN controllers c ON c.id = gsp.controller_id
-                        LEFT JOIN (
-                            SELECT user_id, MAX(total_points) AS best_points
-                            FROM highscores
-                            GROUP BY user_id
-                        ) h ON h.user_id = u.id
-                        ORDER BY
-                            CASE
-                                WHEN gsp.user_id IS NOT NULL
-                                     AND (c.status IS NULL OR c.status <> 'OFFLINE') THEN 0
-                                ELSE 1
-                            END,
-                            username ASC
-                        """;
-
-                jdbcPool.preparedQuery(sql).execute(Tuple.of(sessionId), playersAr -> {
-                    if (playersAr.failed()) {
-                        handler.handle(Future.failedFuture(playersAr.cause()));
+                loadPlayers(lobbyId, players -> {
+                    if (players.failed()) {
+                        handler.handle(Future.failedFuture(players.cause()));
                         return;
-                    }
-
-                    JsonArray players = new JsonArray();
-                    for (Row row : playersAr.result()) {
-                        Object readyValue = row.getValue("is_ready");
-                        boolean ready = readyValue instanceof Boolean
-                                ? (Boolean) readyValue
-                                : ((Number) readyValue).intValue() == 1;
-                        // Treat any user with an OFFLINE controller as disconnected
-                        Object disconnectedValue = row.getValue("disconnected");
-                        boolean disconnected = disconnectedValue instanceof Boolean
-                                ? (Boolean) disconnectedValue
-                                : ((Number) disconnectedValue).intValue() == 1;
-
-                        Number scoreValue = (Number) row.getValue("score");
-                        players.add(new JsonObject()
-                                .put("userId", row.getLong("user_id"))
-                                .put("username", row.getString("username"))
-                                .put("ready", ready)
-                                .put("controllerId", row.getString("controller_id"))
-                                .put("disconnected", disconnected)
-                                .put("score", scoreValue == null ? 0 : scoreValue.doubleValue()));
                     }
 
                     handler.handle(Future.succeededFuture(new JsonObject()
                             .put("state", "LOBBY")
-                            .put("config", configRes.result())
-                            .put("players", players)));
+                            .put("config", config.result())
+                            .put("players", players.result())));
                 });
             });
         });
     }
 
-    // Create the user if needed and add the player to the current lobby session
+    // Join a lobby with a username. A new user is created if the name is not taken yet
     public void joinPlayer(String username, Handler<AsyncResult<JsonObject>> handler) {
-        findOrCreateUser(username.trim(), userRes -> {
-            if (userRes.failed()) {
-                handler.handle(Future.failedFuture(userRes.cause()));
+        getOrCreateUserId(username.trim(), user -> {
+            if (user.failed()) {
+                handler.handle(Future.failedFuture(user.cause()));
                 return;
             }
 
-            findOrCreateLobbySession(sessionRes -> {
-                if (sessionRes.failed()) {
-                    handler.handle(Future.failedFuture(sessionRes.cause()));
+            getLobbyId(lobby -> {
+                if (lobby.failed()) {
+                    handler.handle(Future.failedFuture(lobby.cause()));
                     return;
                 }
 
-                jdbcPool.preparedQuery("INSERT IGNORE INTO game_session_players (game_session_id, user_id, is_ready) VALUES (?, ?, 0)")
-                        .execute(Tuple.of(sessionRes.result(), userRes.result()), insertRes -> {
-                            if (insertRes.failed()) {
-                                handler.handle(Future.failedFuture(insertRes.cause()));
-                                return;
-                            }
+                Long userId = user.result();
+                Long lobbyId = lobby.result();
+                db.preparedQuery(JOIN_LOBBY_SQL).execute(Tuple.of(lobbyId, userId), join -> {
+                    if (join.failed()) {
+                        handler.handle(Future.failedFuture(join.cause()));
+                        return;
+                    }
 
-                            handler.handle(Future.succeededFuture(new JsonObject()
-                                    .put("message", "Spieler in Lobby registriert.")
-                                    .put("sessionId", sessionRes.result())
-                                    .put("userId", userRes.result())));
-                        });
+                    handler.handle(Future.succeededFuture(new JsonObject()
+                            .put("message", "Spieler in Lobby registriert.")
+                            .put("sessionId", lobbyId)
+                            .put("userId", userId)));
+                });
             });
         });
     }
 
-    // Toggle the ready state for a player identified by username or userId
+    // Ready can be toggled by userId or username.
     public void toggleReady(String username, Long userId, Handler<AsyncResult<JsonObject>> handler) {
         if (userId != null) {
-            toggleReadyByUserId(userId, handler);
+            toggleReadyById(userId, handler);
             return;
         }
 
-        findUserId(username.trim(), userRes -> {
-            if (userRes.failed()) {
-                handler.handle(Future.failedFuture(userRes.cause()));
+        findUserId(username.trim(), user -> {
+            if (user.failed()) {
+                handler.handle(Future.failedFuture(user.cause()));
                 return;
             }
-            if (userRes.result() == null) {
+            if (user.result() == null) {
                 handler.handle(Future.failedFuture("Spieler nicht gefunden."));
                 return;
             }
 
-            toggleReadyByUserId(userRes.result(), handler);
+            toggleReadyById(user.result(), handler);
         });
     }
 
-    // Update the current lobby configuration in the database
+    // Save question count, difficulties and categories for the current lobby.
     public void updateConfig(JsonObject config, Handler<AsyncResult<JsonObject>> handler) {
-        findOrCreateLobbySession(sessionRes -> {
-            if (sessionRes.failed()) {
-                handler.handle(Future.failedFuture(sessionRes.cause()));
+        getLobbyId(lobby -> {
+            if (lobby.failed()) {
+                handler.handle(Future.failedFuture(lobby.cause()));
                 return;
             }
 
-            Long sessionId = sessionRes.result();
-            String roundLength = toRoundLength(config.getInteger("questionCount"));
+            Long lobbyId = lobby.result();
             JsonArray categories = config.getJsonArray("categories", new JsonArray());
             JsonArray difficulties = config.getJsonArray("difficulties", new JsonArray());
 
-            boolean allowEasy = containsIgnoreCase(difficulties, "easy");
-            boolean allowMedium = containsIgnoreCase(difficulties, "medium");
-            boolean allowHard = containsIgnoreCase(difficulties, "hard");
+            boolean easy = hasText(difficulties, "easy");
+            boolean medium = hasText(difficulties, "medium");
+            boolean hard = hasText(difficulties, "hard");
 
-            if (!allowEasy && !allowMedium && !allowHard) {
+            if (!easy && !medium && !hard) {
                 handler.handle(Future.failedFuture("Mindestens eine Schwierigkeit muss aktiviert sein."));
                 return;
             }
 
-            String updateSql = """
-                    UPDATE game_sessions
-                    SET round_length = ?, allow_easy = ?, allow_medium = ?, allow_hard = ?
-                    WHERE id = ?
-                    """;
-
-            jdbcPool.preparedQuery(updateSql)
-                    .execute(Tuple.of(roundLength, allowEasy ? 1 : 0, allowMedium ? 1 : 0, allowHard ? 1 : 0, sessionId), updateRes -> {
-                        if (updateRes.failed()) {
-                            handler.handle(Future.failedFuture(updateRes.cause()));
-                            return;
-                        }
-
-                        replaceSessionCategories(sessionId, categories, replaceRes -> {
-                            if (replaceRes.failed()) {
-                                handler.handle(Future.failedFuture(replaceRes.cause()));
-                                return;
-                            }
-
-                            loadSessionConfig(sessionId, configRes -> {
-                                if (configRes.failed()) {
-                                    handler.handle(Future.failedFuture(configRes.cause()));
-                                    return;
-                                }
-
-                                handler.handle(Future.succeededFuture(new JsonObject()
-                                        .put("message", "Lobby-Konfiguration aktualisiert.")
-                                        .put("config", configRes.result())));
-                            });
-                        });
-                    });
-        });
-    }
-
-    // Validate lobby state and mark the session as started
-    public void startGame(Handler<AsyncResult<JsonObject>> handler) {
-        findOrCreateLobbySession(sessionRes -> {
-            if (sessionRes.failed()) {
-                handler.handle(Future.failedFuture(sessionRes.cause()));
-                return;
-            }
-
-            Long sessionId = sessionRes.result();
-            countNotReadyPlayers(sessionId, notReadyRes -> {
-                if (notReadyRes.failed()) {
-                    handler.handle(Future.failedFuture(notReadyRes.cause()));
-                    return;
-                }
-                if (notReadyRes.result() > 0) {
-                    handler.handle(Future.failedFuture("Nicht alle Spieler sind ready."));
+            saveConfig(lobbyId, config.getInteger("questionCount"), easy, medium, hard, saved -> {
+                if (saved.failed()) {
+                    handler.handle(Future.failedFuture(saved.cause()));
                     return;
                 }
 
-                hasEnoughQuestions(sessionId, questionsRes -> {
-                    if (questionsRes.failed()) {
-                        handler.handle(Future.failedFuture(questionsRes.cause()));
-                        return;
-                    }
-                    if (!questionsRes.result()) {
-                        handler.handle(Future.failedFuture("Zu wenig Fragen für die aktuelle Lobby-Konfiguration."));
+                saveCategories(lobbyId, categories, categoriesSaved -> {
+                    if (categoriesSaved.failed()) {
+                        handler.handle(Future.failedFuture(categoriesSaved.cause()));
                         return;
                     }
 
-                    jdbcPool.preparedQuery("""
-                            UPDATE game_sessions
-                            SET state = 'COUNTDOWN', started_at = NOW()
-                            WHERE id = ?
-                            """).execute(Tuple.of(sessionId), startRes -> {
-                        if (startRes.failed()) {
-                            handler.handle(Future.failedFuture(startRes.cause()));
+                    loadConfig(lobbyId, configResult -> {
+                        if (configResult.failed()) {
+                            handler.handle(Future.failedFuture(configResult.cause()));
                             return;
                         }
 
                         handler.handle(Future.succeededFuture(new JsonObject()
-                                .put("message", "Spiel gestartet.")
-                                .put("state", "COUNTDOWN")
-                                .put("sessionId", sessionId)));
+                                .put("message", "Lobby-Konfiguration aktualisiert.")
+                                .put("config", configResult.result())));
                     });
                 });
             });
         });
     }
 
-    // Toggle the ready state for a concrete user ID
-    private void toggleReadyByUserId(Long userId, Handler<AsyncResult<JsonObject>> handler) {
-        findOrCreateLobbySession(sessionRes -> {
-            if (sessionRes.failed()) {
-                handler.handle(Future.failedFuture(sessionRes.cause()));
+    // Start is only allowed when all non-disconnected players are ready
+    // and enough matching questions exist for the selected config.
+    public void startGame(Handler<AsyncResult<JsonObject>> handler) {
+        getLobbyId(lobby -> {
+            if (lobby.failed()) {
+                handler.handle(Future.failedFuture(lobby.cause()));
                 return;
             }
 
-            String sql = """
-                    UPDATE game_session_players
-                    SET is_ready = CASE WHEN is_ready = 1 THEN 0 ELSE 1 END
-                    WHERE game_session_id = ? AND user_id = ?
-                    """;
-
-            jdbcPool.preparedQuery(sql).execute(Tuple.of(sessionRes.result(), userId), updateRes -> {
-                if (updateRes.failed()) {
-                    handler.handle(Future.failedFuture(updateRes.cause()));
+            Long lobbyId = lobby.result();
+            ensureAllReady(lobbyId, ready -> {
+                if (ready.failed()) {
+                    handler.handle(Future.failedFuture(ready.cause()));
                     return;
                 }
 
-                handler.handle(Future.succeededFuture(new JsonObject().put("message", "Ready-Status aktualisiert.")));
+                ensureEnoughQuestions(lobbyId, questions -> {
+                    if (questions.failed()) {
+                        handler.handle(Future.failedFuture(questions.cause()));
+                        return;
+                    }
+
+                    saveSessionQuestions(lobbyId, saved -> {
+                        if (saved.failed()) {
+                            handler.handle(Future.failedFuture(saved.cause()));
+                            return;
+                        }
+
+                        startSession(lobbyId, handler);
+                    });
+                });
             });
         });
     }
 
-    // Load the persisted config for the current lobby session
-    private void loadSessionConfig(Long sessionId, Handler<AsyncResult<JsonObject>> handler) {
-        jdbcPool.preparedQuery("""
-                SELECT round_length, allow_easy, allow_medium, allow_hard
-                FROM game_sessions
-                WHERE id = ?
-                LIMIT 1
-                """).execute(Tuple.of(sessionId), sessionAr -> {
-            if (sessionAr.failed()) {
-                handler.handle(Future.failedFuture(sessionAr.cause()));
+    // Every user stays visible in the lobby.
+    // "ready" only counts for players in the current lobby with no offline controller.
+    private void loadPlayers(Long lobbyId, Handler<AsyncResult<JsonArray>> handler) {
+        db.preparedQuery(LOAD_PLAYERS_SQL).execute(Tuple.of(lobbyId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
                 return;
             }
 
-            Iterator<Row> sessionIterator = sessionAr.result().iterator();
-            if (!sessionIterator.hasNext()) {
+            JsonArray players = new JsonArray();
+            for (Row row : query.result()) {
+                players.add(mapPlayer(row));
+            }
+            handler.handle(Future.succeededFuture(players));
+        });
+    }
+
+    private JsonObject mapPlayer(Row row) {
+        Number score = (Number) row.getValue("score");
+
+        // MySQL/MariaDB can return tinyint columns as Number instead of Boolean.
+        // isTrue(...) keeps the JSON mapping stable for the frontend.
+        return new JsonObject()
+                .put("userId", row.getLong("user_id"))
+                .put("username", row.getString("username"))
+                .put("ready", isTrue(row.getValue("is_ready")))
+                .put("controllerId", row.getString("controller_id"))
+                .put("disconnected", isTrue(row.getValue("disconnected")))
+                .put("score", score == null ? 0 : score.doubleValue());
+    }
+
+    // Question count and difficulty flags are stored in game_sessions.
+    private void saveConfig(Long lobbyId, Integer questionCount, boolean easy, boolean medium, boolean hard,
+                            Handler<AsyncResult<Void>> handler) {
+        Tuple values = Tuple.of(toRoundLength(questionCount), easy ? 1 : 0, medium ? 1 : 0, hard ? 1 : 0, lobbyId);
+        db.preparedQuery(SAVE_CONFIG_SQL).execute(values, query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+            handler.handle(Future.succeededFuture());
+        });
+    }
+
+    // Category links are replaced completely on every config save.
+    private void saveCategories(Long lobbyId, JsonArray categories, Handler<AsyncResult<Void>> handler) {
+        db.preparedQuery(DELETE_CATEGORIES_SQL).execute(Tuple.of(lobbyId), deleted -> {
+            if (deleted.failed()) {
+                handler.handle(Future.failedFuture(deleted.cause()));
+                return;
+            }
+            if (categories == null || categories.isEmpty()) {
+                handler.handle(Future.succeededFuture());
+                return;
+            }
+
+            addCategory(lobbyId, categories, 0, handler);
+        });
+    }
+
+    private void addCategory(Long lobbyId, JsonArray categories, int index, Handler<AsyncResult<Void>> handler) {
+        if (index >= categories.size()) {
+            handler.handle(Future.succeededFuture());
+            return;
+        }
+
+        // Categories are inserted one by one because the frontend sends names,
+        // but the link table needs the matching category id from the database.
+        db.preparedQuery(ADD_CATEGORY_SQL).execute(Tuple.of(lobbyId, categories.getString(index)), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            addCategory(lobbyId, categories, index + 1, handler);
+        });
+    }
+
+    // The game may start only if all players that are not disconnected are ready.
+    private void ensureAllReady(Long lobbyId, Handler<AsyncResult<Void>> handler) {
+        countNotReady(lobbyId, count -> {
+            if (count.failed()) {
+                handler.handle(Future.failedFuture(count.cause()));
+                return;
+            }
+            if (count.result() > 0) {
+                handler.handle(Future.failedFuture("Nicht alle Spieler sind ready."));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture());
+        });
+    }
+
+    private void countNotReady(Long lobbyId, Handler<AsyncResult<Integer>> handler) {
+        db.preparedQuery(NOT_READY_SQL).execute(Tuple.of(lobbyId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(readInt(query.result(), "count_value")));
+        });
+    }
+
+    // The selected categories and difficulties must provide enough questions
+    // for the chosen game mode.
+    private void ensureEnoughQuestions(Long lobbyId, Handler<AsyncResult<Void>> handler) {
+        db.preparedQuery(MATCHING_QUESTIONS_SQL).execute(Tuple.of(lobbyId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            Iterator<Row> rows = query.result().iterator();
+            if (!rows.hasNext()) {
+                handler.handle(Future.failedFuture("Zu wenig Fragen fuer die aktuelle Lobby-Konfiguration."));
+                return;
+            }
+
+            Row row = rows.next();
+            int available = readInt(row, "count_value");
+            int required = fromRoundLength(row.getString("round_length"));
+
+            // The selected game mode defines the exact number of questions
+            // that must exist before the game is allowed to start.
+            if (available < required) {
+                handler.handle(Future.failedFuture("Zu wenig Fragen fuer die aktuelle Lobby-Konfiguration."));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture());
+        });
+    }
+
+    // The session gets a fixed random question set when the game starts.
+    private void saveSessionQuestions(Long lobbyId, Handler<AsyncResult<Void>> handler) {
+        db.preparedQuery(LOAD_CONFIG_SQL).execute(Tuple.of(lobbyId), config -> {
+            if (config.failed()) {
+                handler.handle(Future.failedFuture(config.cause()));
+                return;
+            }
+
+            Iterator<Row> rows = config.result().iterator();
+            if (!rows.hasNext()) {
                 handler.handle(Future.failedFuture("Lobby-Session nicht gefunden."));
                 return;
             }
 
-            Row sessionRow = sessionIterator.next();
-            JsonArray difficulties = new JsonArray();
-            if (toBoolean(sessionRow.getValue("allow_easy"))) difficulties.add("easy");
-            if (toBoolean(sessionRow.getValue("allow_medium"))) difficulties.add("medium");
-            if (toBoolean(sessionRow.getValue("allow_hard"))) difficulties.add("hard");
+            int questionCount = fromRoundLength(rows.next().getString("round_length"));
 
-            jdbcPool.preparedQuery("""
-                    SELECT c.name
-                    FROM game_session_categories gsc
-                    JOIN categories c ON c.id = gsc.category_id
-                    WHERE gsc.game_session_id = ?
-                    ORDER BY c.id ASC
-                    """).execute(Tuple.of(sessionId), categoriesAr -> {
-                if (categoriesAr.failed()) {
-                    handler.handle(Future.failedFuture(categoriesAr.cause()));
+            // Old session questions are removed first so the new game always uses
+            // exactly the questions that belong to the current config.
+            db.preparedQuery(DELETE_SESSION_QUESTIONS_SQL).execute(Tuple.of(lobbyId), deleted -> {
+                if (deleted.failed()) {
+                    handler.handle(Future.failedFuture(deleted.cause()));
                     return;
                 }
 
-                JsonArray categories = new JsonArray();
-                for (Row categoryRow : categoriesAr.result()) {
-                    categories.add(categoryRow.getString("name"));
+                db.preparedQuery(SAVE_SESSION_QUESTIONS_SQL)
+                        .execute(Tuple.of(lobbyId, lobbyId, questionCount), saved -> {
+                            if (saved.failed()) {
+                                handler.handle(Future.failedFuture(saved.cause()));
+                                return;
+                            }
+
+                            handler.handle(Future.succeededFuture());
+                        });
+            });
+        });
+    }
+
+    private void startSession(Long lobbyId, Handler<AsyncResult<JsonObject>> handler) {
+        db.preparedQuery(START_GAME_SQL).execute(Tuple.of(lobbyId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(new JsonObject()
+                    .put("message", "Spiel gestartet.")
+                    .put("state", "COUNTDOWN")
+                    .put("sessionId", lobbyId)));
+        });
+    }
+
+    private void toggleReadyById(Long userId, Handler<AsyncResult<JsonObject>> handler) {
+        getLobbyId(lobby -> {
+            if (lobby.failed()) {
+                handler.handle(Future.failedFuture(lobby.cause()));
+                return;
+            }
+
+            db.preparedQuery(TOGGLE_READY_SQL).execute(Tuple.of(lobby.result(), userId), query -> {
+                if (query.failed()) {
+                    handler.handle(Future.failedFuture(query.cause()));
+                    return;
                 }
 
                 handler.handle(Future.succeededFuture(new JsonObject()
-                        .put("questionCount", fromRoundLength(sessionRow.getString("round_length")))
-                        .put("categories", categories)
+                        .put("message", "Ready-Status aktualisiert.")));
+            });
+        });
+    }
+
+    private void loadConfig(Long lobbyId, Handler<AsyncResult<JsonObject>> handler) {
+        db.preparedQuery(LOAD_CONFIG_SQL).execute(Tuple.of(lobbyId), session -> {
+            if (session.failed()) {
+                handler.handle(Future.failedFuture(session.cause()));
+                return;
+            }
+
+            Iterator<Row> rows = session.result().iterator();
+            if (!rows.hasNext()) {
+                handler.handle(Future.failedFuture("Lobby-Session nicht gefunden."));
+                return;
+            }
+
+            Row row = rows.next();
+            JsonArray difficulties = new JsonArray();
+            // The database stores enabled difficulties as three flags.
+            // The frontend expects a simple string list like ["easy", "hard"].
+            if (isTrue(row.getValue("allow_easy"))) difficulties.add("easy");
+            if (isTrue(row.getValue("allow_medium"))) difficulties.add("medium");
+            if (isTrue(row.getValue("allow_hard"))) difficulties.add("hard");
+
+            db.preparedQuery(LOAD_CATEGORIES_SQL).execute(Tuple.of(lobbyId), categories -> {
+                if (categories.failed()) {
+                    handler.handle(Future.failedFuture(categories.cause()));
+                    return;
+                }
+
+                JsonArray names = new JsonArray();
+                for (Row categoryRow : categories.result()) {
+                    names.add(categoryRow.getString("name"));
+                }
+
+                handler.handle(Future.succeededFuture(new JsonObject()
+                        .put("questionCount", fromRoundLength(row.getString("round_length")))
+                        .put("categories", names)
                         .put("difficulties", difficulties)));
             });
         });
     }
 
-    // Replace the selected categories for the current lobby session
-    private void replaceSessionCategories(Long sessionId, JsonArray categoryNames, Handler<AsyncResult<Void>> handler) {
-        jdbcPool.preparedQuery("DELETE FROM game_session_categories WHERE game_session_id = ?")
-                .execute(Tuple.of(sessionId), deleteAr -> {
-                    if (deleteAr.failed()) {
-                        handler.handle(Future.failedFuture(deleteAr.cause()));
+    private void getLobbyId(Handler<AsyncResult<Long>> handler) {
+        db.query(FIND_LOBBY_SQL).execute(found -> {
+            if (found.failed()) {
+                handler.handle(Future.failedFuture(found.cause()));
+                return;
+            }
+
+            Iterator<Row> rows = found.result().iterator();
+            if (rows.hasNext()) {
+                handler.handle(Future.succeededFuture(readLong(rows.next(), "id")));
+                return;
+            }
+
+            // The system always works with one current lobby session.
+            // If none exists yet, a new default lobby is created here.
+            db.query(CREATE_LOBBY_SQL).execute(created -> {
+                if (created.failed()) {
+                    handler.handle(Future.failedFuture(created.cause()));
+                    return;
+                }
+
+                db.query(FIND_LOBBY_SQL).execute(reloaded -> {
+                    if (reloaded.failed()) {
+                        handler.handle(Future.failedFuture(reloaded.cause()));
                         return;
                     }
 
-                    if (categoryNames == null || categoryNames.isEmpty()) {
-                        handler.handle(Future.succeededFuture());
+                    Iterator<Row> reloadRows = reloaded.result().iterator();
+                    if (!reloadRows.hasNext()) {
+                        handler.handle(Future.failedFuture("Lobby-Session konnte nicht erstellt werden."));
                         return;
                     }
 
-                    insertCategories(sessionId, categoryNames, 0, handler);
+                    handler.handle(Future.succeededFuture(readLong(reloadRows.next(), "id")));
                 });
-    }
-
-    // Insert selected categories one by one for the current session
-    private void insertCategories(Long sessionId, JsonArray categoryNames, int index, Handler<AsyncResult<Void>> handler) {
-        if (index >= categoryNames.size()) {
-            handler.handle(Future.succeededFuture());
-            return;
-        }
-
-        jdbcPool.preparedQuery("""
-                INSERT IGNORE INTO game_session_categories (game_session_id, category_id)
-                SELECT ?, id
-                FROM categories
-                WHERE name = ?
-                """).execute(Tuple.of(sessionId, categoryNames.getString(index)), insertAr -> {
-            if (insertAr.failed()) {
-                handler.handle(Future.failedFuture(insertAr.cause()));
-                return;
-            }
-
-            insertCategories(sessionId, categoryNames, index + 1, handler);
+            });
         });
     }
 
-    // Count players that are currently not ready
-    private void countNotReadyPlayers(Long sessionId, Handler<AsyncResult<Integer>> handler) {
-        jdbcPool.preparedQuery("""
-                SELECT COUNT(*) AS not_ready_count
-                FROM users u
-                LEFT JOIN game_session_players gsp
-                    ON gsp.user_id = u.id
-                   AND gsp.game_session_id = ?
-                LEFT JOIN controllers c ON c.id = gsp.controller_id
-                WHERE c.status IS NULL OR c.status <> 'OFFLINE'
-                  AND (gsp.user_id IS NULL OR gsp.is_ready = 0)
-                """).execute(Tuple.of(sessionId), countAr -> {
-            if (countAr.failed()) {
-                handler.handle(Future.failedFuture(countAr.cause()));
+    private void findUserId(String username, Handler<AsyncResult<Long>> handler) {
+        db.preparedQuery(FIND_USER_SQL).execute(Tuple.of(username), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
                 return;
             }
 
-            Row row = countAr.result().iterator().next();
-            Number countValue = (Number) row.getValue("not_ready_count");
-            handler.handle(Future.succeededFuture(countValue.intValue()));
+            Iterator<Row> rows = query.result().iterator();
+            if (!rows.hasNext()) {
+                handler.handle(Future.succeededFuture((Long) null));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(readLong(rows.next(), "id")));
         });
     }
 
-    // Check whether the filtered question pool is large enough for the selected mode
-    private void hasEnoughQuestions(Long sessionId, Handler<AsyncResult<Boolean>> handler) {
-        jdbcPool.preparedQuery("""
-                SELECT gs.round_length, COUNT(q.id) AS question_count
-                FROM game_sessions gs
-                LEFT JOIN game_session_categories gsc ON gsc.game_session_id = gs.id
-                LEFT JOIN questions q ON q.category_id = gsc.category_id
-                    AND q.is_active = 1
-                    AND (
-                        (gs.allow_easy = 1 AND q.difficulty = 'EASY') OR
-                        (gs.allow_medium = 1 AND q.difficulty = 'MEDIUM') OR
-                        (gs.allow_hard = 1 AND q.difficulty = 'HARD')
-                    )
-                WHERE gs.id = ?
-                GROUP BY gs.id, gs.round_length
-                """).execute(Tuple.of(sessionId), questionsAr -> {
-            if (questionsAr.failed()) {
-                handler.handle(Future.failedFuture(questionsAr.cause()));
+    private void getOrCreateUserId(String username, Handler<AsyncResult<Long>> handler) {
+        findUserId(username, user -> {
+            if (user.failed()) {
+                handler.handle(Future.failedFuture(user.cause()));
+                return;
+            }
+            if (user.result() != null) {
+                handler.handle(Future.succeededFuture(user.result()));
                 return;
             }
 
-            Iterator<Row> iterator = questionsAr.result().iterator();
-            if (!iterator.hasNext()) {
-                handler.handle(Future.succeededFuture(false));
-                return;
-            }
+            // The lobby allows quick joining without a separate registration step.
+            // If the username is unknown, a minimal user row is created.
+            db.preparedQuery(CREATE_USER_SQL).execute(Tuple.of(username, "", username), created -> {
+                if (created.failed()) {
+                    handler.handle(Future.failedFuture(created.cause()));
+                    return;
+                }
 
-            Row row = iterator.next();
-            Number questionCount = (Number) row.getValue("question_count");
-            int requiredCount = fromRoundLength(row.getString("round_length"));
-            handler.handle(Future.succeededFuture(questionCount != null && questionCount.intValue() >= requiredCount));
+                findUserId(username, handler);
+            });
         });
     }
 
-    // Check whether a JsonArray contains a string ignoring case
-    private boolean containsIgnoreCase(JsonArray values, String expected) {
+    private boolean hasText(JsonArray values, String expected) {
         for (Object value : values) {
             if (expected.equalsIgnoreCase(String.valueOf(value))) {
                 return true;
@@ -460,14 +709,12 @@ public class LobbyDbService {
         return false;
     }
 
-    // Convert DB tinyint/boolean values to Java boolean
-    private boolean toBoolean(Object value) {
-        if (value instanceof Boolean boolValue) return boolValue;
-        if (value instanceof Number numberValue) return numberValue.intValue() == 1;
+    private boolean isTrue(Object value) {
+        if (value instanceof Boolean bool) return bool;
+        if (value instanceof Number number) return number.intValue() == 1;
         return false;
     }
 
-    // Convert a question count from the UI to the DB enum
     private String toRoundLength(Integer questionCount) {
         if (questionCount == null || questionCount == 5) return "Q5";
         if (questionCount == 10) return "Q10";
@@ -475,111 +722,27 @@ public class LobbyDbService {
         return "Q5";
     }
 
-    // Convert the DB enum back to a numeric question count
     private int fromRoundLength(String roundLength) {
         if ("Q10".equalsIgnoreCase(roundLength)) return 10;
         if ("Q20".equalsIgnoreCase(roundLength)) return 20;
         return 5;
     }
 
-    // Find the user ID for a given username
-    private void findUserId(String username, Handler<AsyncResult<Long>> handler) {
-        jdbcPool.preparedQuery("SELECT id FROM users WHERE username = ? LIMIT 1")
-                .execute(Tuple.of(username), ar -> {
-                    if (ar.failed()) {
-                        handler.handle(Future.failedFuture(ar.cause()));
-                        return;
-                    }
-
-                    Iterator<Row> iterator = ar.result().iterator();
-                    if (!iterator.hasNext()) {
-                        handler.handle(Future.succeededFuture((Long) null));
-                        return;
-                    }
-
-                    Number idValue = (Number) iterator.next().getValue("id");
-                    handler.handle(Future.succeededFuture(idValue.longValue()));
-                });
+    private int readInt(RowSet<Row> rows, String column) {
+        Iterator<Row> iterator = rows.iterator();
+        if (!iterator.hasNext()) {
+            return 0;
+        }
+        return readInt(iterator.next(), column);
     }
 
-    // Find an existing user or create a new one if not found
-    private void findOrCreateUser(String username, Handler<AsyncResult<Long>> handler) {
-        findUserId(username, userLookup -> {
-            if (userLookup.failed()) {
-                handler.handle(Future.failedFuture(userLookup.cause()));
-                return;
-            }
-
-            if (userLookup.result() != null) {
-                handler.handle(Future.succeededFuture(userLookup.result()));
-                return;
-            }
-
-            jdbcPool.preparedQuery(
-                            "INSERT INTO users (username, password_hash, display_name) VALUES (?, ?, ?)")
-                    .execute(Tuple.of(username, "", username), insertAr -> {
-                        if (insertAr.failed()) {
-                            handler.handle(Future.failedFuture(insertAr.cause()));
-                            return;
-                        }
-
-                        findUserId(username, handler);
-                    });
-        });
+    private int readInt(Row row, String column) {
+        Number value = (Number) row.getValue(column);
+        return value == null ? 0 : value.intValue();
     }
 
-    // Find an existing lobby session or create a new one if none exists
-    private void findOrCreateLobbySession(Handler<AsyncResult<Long>> handler) {
-        jdbcPool.query("""
-                SELECT id
-                FROM game_sessions
-                WHERE state = 'LOBBY'
-                ORDER BY id DESC
-                LIMIT 1
-                """).execute(selectAr -> {
-            if (selectAr.failed()) {
-                handler.handle(Future.failedFuture(selectAr.cause()));
-                return;
-            }
-
-            Iterator<Row> iterator = selectAr.result().iterator();
-            if (iterator.hasNext()) {
-                Number idValue = (Number) iterator.next().getValue("id");
-                handler.handle(Future.succeededFuture(idValue.longValue()));
-                return;
-            }
-
-            jdbcPool.query("""
-                    INSERT INTO game_sessions (round_length, state)
-                    VALUES ('Q5', 'LOBBY')
-                    """).execute(insertAr -> {
-                if (insertAr.failed()) {
-                    handler.handle(Future.failedFuture(insertAr.cause()));
-                    return;
-                }
-
-                jdbcPool.query("""
-                        SELECT id
-                        FROM game_sessions
-                        WHERE state = 'LOBBY'
-                        ORDER BY id DESC
-                        LIMIT 1
-                        """).execute(refetchAr -> {
-                    if (refetchAr.failed()) {
-                        handler.handle(Future.failedFuture(refetchAr.cause()));
-                        return;
-                    }
-
-                    Iterator<Row> refetchIterator = refetchAr.result().iterator();
-                    if (!refetchIterator.hasNext()) {
-                        handler.handle(Future.failedFuture("Lobby-Session konnte nicht erstellt werden."));
-                        return;
-                    }
-
-                    Number idValue = (Number) refetchIterator.next().getValue("id");
-                    handler.handle(Future.succeededFuture(idValue.longValue()));
-                });
-            });
-        });
+    private long readLong(Row row, String column) {
+        Number value = (Number) row.getValue(column);
+        return value.longValue();
     }
 }
