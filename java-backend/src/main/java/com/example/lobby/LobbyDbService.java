@@ -188,6 +188,13 @@ public class LobbyDbService {
             WHERE id = ?
             """;
 
+    private static final String ABORT_OLD_GAMES_SQL = """
+            UPDATE game_sessions
+            SET state = 'ABORTED', ended_at = NOW()
+            WHERE id <> ?
+              AND state IN ('COUNTDOWN', 'QUESTION', 'EVALUATION')
+            """;
+
     private final JDBCPool db;
 
     public LobbyDbService() {
@@ -362,13 +369,20 @@ public class LobbyDbService {
                         return;
                     }
 
-                    saveSessionQuestions(lobbyId, saved -> {
-                        if (saved.failed()) {
-                            handler.handle(Future.failedFuture(saved.cause()));
+                    abortOldGames(lobbyId, aborted -> {
+                        if (aborted.failed()) {
+                            handler.handle(Future.failedFuture(aborted.cause()));
                             return;
                         }
 
-                        startSession(lobbyId, handler);
+                        saveSessionQuestions(lobbyId, saved -> {
+                            if (saved.failed()) {
+                                handler.handle(Future.failedFuture(saved.cause()));
+                                return;
+                            }
+
+                            startSession(lobbyId, handler);
+                        });
                     });
                 });
             });
@@ -544,6 +558,18 @@ public class LobbyDbService {
                             handler.handle(Future.succeededFuture());
                         });
             });
+        });
+    }
+
+    // Older active game sessions must be closed so only one game stays active.
+    private void abortOldGames(Long lobbyId, Handler<AsyncResult<Void>> handler) {
+        db.preparedQuery(ABORT_OLD_GAMES_SQL).execute(Tuple.of(lobbyId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture());
         });
     }
 
