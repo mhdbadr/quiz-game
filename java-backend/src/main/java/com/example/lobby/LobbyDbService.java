@@ -50,23 +50,39 @@ public class LobbyDbService {
                     return;
                 }
 
+                // Show every known user in the lobby list.
                 String sql = """
                         SELECT u.id AS user_id,
                             COALESCE(u.display_name, u.username) AS username,
-                            gsp.is_ready AS is_ready,
+                            CASE
+                                WHEN gsp.user_id IS NOT NULL
+                                     AND (c.status IS NULL OR c.status <> 'OFFLINE')
+                                THEN gsp.is_ready
+                                ELSE 0
+                            END AS is_ready,
                             c.controller_id AS controller_id,
-                            0 AS disconnected,
+                            CASE
+                                WHEN c.status = 'OFFLINE' THEN 1
+                                ELSE 0
+                            END AS disconnected,
                             COALESCE(h.best_points, 0) AS score
-                        FROM game_session_players gsp
-                        JOIN users u ON u.id = gsp.user_id
+                        FROM users u
+                        LEFT JOIN game_session_players gsp
+                            ON gsp.user_id = u.id
+                           AND gsp.game_session_id = ?
                         LEFT JOIN controllers c ON c.id = gsp.controller_id
                         LEFT JOIN (
                             SELECT user_id, MAX(total_points) AS best_points
                             FROM highscores
                             GROUP BY user_id
                         ) h ON h.user_id = u.id
-                        WHERE gsp.game_session_id = ?
-                        ORDER BY gsp.joined_at ASC
+                        ORDER BY
+                            CASE
+                                WHEN gsp.user_id IS NOT NULL
+                                     AND (c.status IS NULL OR c.status <> 'OFFLINE') THEN 0
+                                ELSE 1
+                            END,
+                            username ASC
                         """;
 
                 jdbcPool.preparedQuery(sql).execute(Tuple.of(sessionId), playersAr -> {
@@ -81,6 +97,11 @@ public class LobbyDbService {
                         boolean ready = readyValue instanceof Boolean
                                 ? (Boolean) readyValue
                                 : ((Number) readyValue).intValue() == 1;
+                        // Treat any user with an OFFLINE controller as disconnected
+                        Object disconnectedValue = row.getValue("disconnected");
+                        boolean disconnected = disconnectedValue instanceof Boolean
+                                ? (Boolean) disconnectedValue
+                                : ((Number) disconnectedValue).intValue() == 1;
 
                         Number scoreValue = (Number) row.getValue("score");
                         players.add(new JsonObject()
@@ -88,7 +109,7 @@ public class LobbyDbService {
                                 .put("username", row.getString("username"))
                                 .put("ready", ready)
                                 .put("controllerId", row.getString("controller_id"))
-                                .put("disconnected", false)
+                                .put("disconnected", disconnected)
                                 .put("score", scoreValue == null ? 0 : scoreValue.doubleValue()));
                     }
 
@@ -376,8 +397,13 @@ public class LobbyDbService {
     private void countNotReadyPlayers(Long sessionId, Handler<AsyncResult<Integer>> handler) {
         jdbcPool.preparedQuery("""
                 SELECT COUNT(*) AS not_ready_count
-                FROM game_session_players
-                WHERE game_session_id = ? AND is_ready = 0
+                FROM users u
+                LEFT JOIN game_session_players gsp
+                    ON gsp.user_id = u.id
+                   AND gsp.game_session_id = ?
+                LEFT JOIN controllers c ON c.id = gsp.controller_id
+                WHERE c.status IS NULL OR c.status <> 'OFFLINE'
+                  AND (gsp.user_id IS NULL OR gsp.is_ready = 0)
                 """).execute(Tuple.of(sessionId), countAr -> {
             if (countAr.failed()) {
                 handler.handle(Future.failedFuture(countAr.cause()));
