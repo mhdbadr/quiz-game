@@ -1,11 +1,25 @@
 import { API_BASE, qs, readStorage, escapeHtml, fetchJson, postJson } from "./util.js";
 
 const GAME_API_BASE = `${API_BASE}/game`;
-const DEFAULT_ANSWER_TIMEOUT = 30;
-let answerLocked = false; // flag to prevent multiple answers
-let timerId = null; // variable to hold the timer interval ID
+// Each question stays open for 30 seconds
+const ANSWER_TIME_SECONDS = 30;
+// After the result is visible, wait 3 seconds before loading the next question
+const RESULT_TIME_MS = 3000;
 
-// select all UI elements
+// Holds the current question returned by the backend
+let currentQuestion = null;
+// Stores the selected answer key
+let selectedKey = null;
+// Stores the timestamp when the question was rendered
+let questionStartMs = 0;
+// Interval ID for the visible question countdown
+let questionTimer = null;
+// Timeout ID for the delayed jump to the next question
+let resultTimer = null;
+// Prevents multiple selections or repeated handling
+let isLocked = false;
+
+// DOM elements for easy access and manipulation
 const ui = {
     meName: qs("#meName"),
     timer: qs("#timer"),
@@ -17,100 +31,153 @@ const ui = {
     backButton: qs("#backBtn"),
 };
 
-initializeQuestionPage().catch((error) => {
-    ui.statusLine.textContent = error.message || "Frage konnte nicht geladen werden.";
-    ui.questionText.textContent = "Keine Frage verfuegbar.";
-    ui.metaLine.textContent = "Kategorie: - | Schwierigkeit: -";
-    ui.answers.innerHTML = "";
-});
+// Start the page immediately and show a fallback message if loading fails
+initializePage().catch(showLoadError);
 
-// Initialize the question page
-async function initializeQuestionPage() {
-    renderCurrentPlayer();
-    registerEvents();
-    const question = await loadCurrentQuestion();
-    renderQuestion(question);
-    startLocalTimer(Number(question.remainingSeconds || 30));
-}
-
-// set up event listeners for UI interactions
-function registerEvents() {
-    // navigate back to the lobby when the back button is clicked
+// Initial page setup:
+// - show the player name
+// - wire the back button
+// - load the first question from the backend
+async function initializePage() {
+    showPlayerName();
     ui.backButton.addEventListener("click", () => {
         window.location.href = "../public/lobby.html";
     });
+
+    const question = await fetchJson(`${GAME_API_BASE}/current-question`);
+    renderQuestion(question);
 }
 
-// render the current player's name in the UI
-function renderCurrentPlayer() {
+// Show the locally stored player name in the top bar
+function showPlayerName() {
     const playerName = readStorage("lobby.playerName") || "Spieler";
     ui.meName.innerHTML = `<b>${escapeHtml(playerName)}</b>`;
 }
 
-// load the current question from the backend API
-async function loadCurrentQuestion() {
-    return fetchJson(`${GAME_API_BASE}/current-question`);
+// Show a fallback UI when no question can be loaded
+function showLoadError(error) {
+    ui.statusLine.textContent = error.message || "Frage konnte nicht geladen werden.";
+    ui.questionText.textContent = "Keine Frage verfuegbar.";
+    ui.metaLine.textContent = "Kategorie: - | Schwierigkeit: -";
+    ui.answers.innerHTML = "";
 }
 
-// load the next question from the backend API
-async function loadNextQuestion() {
-    return postJson(`${GAME_API_BASE}/next-question`, {});
-}
-
-// show the question loaded from the backend
+// A new question resets the local selection and starts a fresh 30 second timer
 function renderQuestion(question) {
-    answerLocked = false;
+    currentQuestion = question;
+    selectedKey = null;
+    isLocked = false;
+    questionStartMs = Date.now();
 
-    // update the UI with the question details
+    window.clearInterval(questionTimer);
+    window.clearTimeout(resultTimer);
+
     ui.progressTitle.textContent = `Frage ${question.questionIndex}/${question.totalQuestions}`;
     ui.questionText.textContent = question.questionText;
     ui.metaLine.textContent = `Kategorie: ${question.category} | Schwierigkeit: ${question.difficulty}`;
     ui.statusLine.textContent = "Waehle eine Antwort aus.";
     ui.answers.innerHTML = "";
 
-    // create buttons for each answer and add click event listeners
     question.answers.forEach((answer, index) => {
+        const key = answer.key || String.fromCharCode(65 + index);
         const button = document.createElement("button");
         button.type = "button";
         button.className = "answer-btn";
-        button.innerHTML = `<span class="answer-key">${escapeHtml(answer.key || String.fromCharCode(65 + index))}</span><span>${escapeHtml(answer.text || "")}</span>`;
-        button.addEventListener("click", () => {
-            if (answerLocked) return;
-
-            answerLocked = true;
-            ui.answers.querySelectorAll(".answer-btn").forEach((item) => item.classList.remove("selected"));
-            button.classList.add("selected");
-            ui.statusLine.textContent = `Antwort ${escapeHtml(answer.key || String.fromCharCode(65 + index))} ausgewaehlt.`;
-        });
+        button.dataset.key = key;
+        button.innerHTML = `<span class="answer-key">${escapeHtml(key)}</span><span>${escapeHtml(answer.text || "")}</span>`;
+        button.addEventListener("click", () => selectAnswer(button, key));
         ui.answers.append(button);
     });
+
+    startQuestionTimer(Number(question.remainingSeconds || ANSWER_TIME_SECONDS));
 }
 
-// start a local timer that counts down from the specified number of seconds
-function startLocalTimer(seconds) {
-    window.clearInterval(timerId); // clear any existing timer
+// The player may choose exactly one answer before the timer ends
+function selectAnswer(button, key) {
+    if (isLocked) {
+        return;
+    }
 
-    // initialize the remaining time and update the UI
+    selectedKey = key;
+    isLocked = true;
+
+    ui.answers.querySelectorAll(".answer-btn").forEach((item) => {
+        item.disabled = true;
+        item.classList.remove("selected");
+    });
+
+    button.classList.add("selected");
+    ui.statusLine.textContent = `Antwort ${escapeHtml(key)} ausgewaehlt. Warte auf die Auswertung.`;
+}
+
+// Count down once per second
+function startQuestionTimer(seconds) {
     let remaining = seconds;
     ui.timer.textContent = String(remaining);
 
-    // set up an interval to update the timer every second
-    timerId = window.setInterval(async () => {
+    questionTimer = window.setInterval(async () => {
         remaining = Math.max(remaining - 1, 0);
         ui.timer.textContent = String(remaining);
 
-        if (remaining > 0) return; // if time is still remaining, do nothing
+        if (remaining > 0) {
+            return;
+        }
 
-        window.clearInterval(timerId); // clear the timer when time runs out
-        ui.statusLine.textContent = "Naechste Frage wird geladen.";
+        window.clearInterval(questionTimer);
+        isLocked = true;
 
-        // load the next question and update the UI, handling any errors that occur
         try {
-            const nextQuestion = await loadNextQuestion();
-            renderQuestion(nextQuestion);
-            startLocalTimer(Number(nextQuestion.remainingSeconds || DEFAULT_ANSWER_TIMEOUT));
+            const result = await submitAnswer();
+            renderResult(result);
         } catch (error) {
-            ui.statusLine.textContent = error.message || "Naechste Frage konnte nicht geladen werden.";
+            ui.statusLine.textContent = error.message || "Antwort konnte nicht bewertet werden.";
         }
     }, 1000);
+}
+
+// The backend decides whether the answer was correct and how many points it gives.
+async function submitAnswer() {
+    return postJson(`${GAME_API_BASE}/answer`, {
+        userId: Number(readStorage("lobby.playerId")),
+        questionId: currentQuestion?.questionId,
+        selectedOption: selectedKey,
+        responseTimeMs: Math.min(Date.now() - questionStartMs, ANSWER_TIME_SECONDS * 1000),
+    });
+}
+
+// The correct answer is always shown in green after the timer ends.
+// If the player selected a wrong answer, that button becomes red.
+function renderResult(result) {
+    ui.answers.querySelectorAll(".answer-btn").forEach((button) => {
+        const key = button.dataset.key;
+        button.disabled = true;
+
+        if (key === result.correctOption) {
+            button.classList.add("correct");
+        } else if (result.selectedOption && key === result.selectedOption) {
+            button.classList.add("wrong");
+        }
+    });
+
+    if (result.correct) {
+        ui.statusLine.textContent = `Richtig. +${result.points} Punkte.`;
+    } else if (result.selectedOption) {
+        ui.statusLine.textContent = `Falsch. Richtige Antwort: ${result.correctOption}.`;
+    } else {
+        ui.statusLine.textContent = `Zeit abgelaufen. Richtige Antwort: ${result.correctOption}.`;
+    }
+
+    resultTimer = window.setTimeout(loadNextQuestion, RESULT_TIME_MS);
+}
+
+// Load the next question after the short evaluation phase.
+async function loadNextQuestion() {
+    ui.statusLine.textContent = "Naechste Frage wird geladen.";
+
+    try {
+        const nextQuestion = await postJson(`${GAME_API_BASE}/next-question`, {});
+        renderQuestion(nextQuestion);
+    } catch (error) {
+        ui.statusLine.textContent = error.message || "Naechste Frage konnte nicht geladen werden.";
+    }
 }
