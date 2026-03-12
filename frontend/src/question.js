@@ -1,7 +1,9 @@
-import { API_BASE, qs, readStorage, escapeHtml, fetchJson } from "./util.js";
+import { API_BASE, qs, readStorage, escapeHtml, fetchJson, postJson } from "./util.js";
 
 const GAME_API_BASE = `${API_BASE}/game`;
-let answerLocked = false;
+const DEFAULT_ANSWER_TIMEOUT = 30;
+let answerLocked = false; // flag to prevent multiple answers
+let timerId = null; // variable to hold the timer interval ID
 
 // select all UI elements
 const ui = {
@@ -45,8 +47,14 @@ function renderCurrentPlayer() {
     ui.meName.innerHTML = `<b>${escapeHtml(playerName)}</b>`;
 }
 
+// load the current question from the backend API
 async function loadCurrentQuestion() {
     return fetchJson(`${GAME_API_BASE}/current-question`);
+}
+
+// load the next question from the backend API
+async function loadNextQuestion() {
+    return postJson(`${GAME_API_BASE}/next-question`, {});
 }
 
 // show the question loaded from the backend
@@ -80,13 +88,29 @@ function renderQuestion(question) {
 
 // start a local timer that counts down from the specified number of seconds
 function startLocalTimer(seconds) {
+    window.clearInterval(timerId); // clear any existing timer
+
     // initialize the remaining time and update the UI
     let remaining = seconds;
     ui.timer.textContent = String(remaining);
 
     // set up an interval to update the timer every second
-    window.setInterval(() => {
+    timerId = window.setInterval(async () => {
         remaining = Math.max(remaining - 1, 0);
         ui.timer.textContent = String(remaining);
+
+        if (remaining > 0) return; // if time is still remaining, do nothing
+
+        window.clearInterval(timerId); // clear the timer when time runs out
+        ui.statusLine.textContent = "Naechste Frage wird geladen.";
+
+        // load the next question and update the UI, handling any errors that occur
+        try {
+            const nextQuestion = await loadNextQuestion();
+            renderQuestion(nextQuestion);
+            startLocalTimer(Number(nextQuestion.remainingSeconds || DEFAULT_ANSWER_TIMEOUT));
+        } catch (error) {
+            ui.statusLine.textContent = error.message || "Naechste Frage konnte nicht geladen werden.";
+        }
     }, 1000);
 }
