@@ -167,6 +167,11 @@ function renderResult(result) {
         ui.statusLine.textContent = `Zeit abgelaufen. Richtige Antwort: ${result.correctOption}.`;
     }
 
+    if (isLastQuestion()) {
+        resultTimer = window.setTimeout(finishGame, RESULT_TIME_MS);
+        return;
+    }
+
     resultTimer = window.setTimeout(loadNextQuestion, RESULT_TIME_MS);
 }
 
@@ -179,5 +184,24 @@ async function loadNextQuestion() {
         renderQuestion(nextQuestion);
     } catch (error) {
         ui.statusLine.textContent = error.message || "Naechste Frage konnte nicht geladen werden.";
+    }
+}
+
+// The last question ends the session instead of requesting a non-existing next question
+function isLastQuestion() {
+    return Boolean(currentQuestion && currentQuestion.questionIndex >= currentQuestion.totalQuestions);
+}
+
+// Tell the backend that the current game is finished and stop on the result screen
+async function finishGame() {
+    ui.statusLine.textContent = "Spiel wird beendet.";
+
+    try {
+        const result = await postJson(`${GAME_API_BASE}/finish`, {
+            sessionId: currentQuestion?.sessionId,
+        });
+        ui.statusLine.textContent = result.message || "Spiel beendet.";
+    } catch (error) {
+        ui.statusLine.textContent = error.message || "Spiel konnte nicht beendet werden.";
     }
 }
