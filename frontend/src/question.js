@@ -1,6 +1,7 @@
 import { API_BASE, qs, readStorage, escapeHtml, fetchJson } from "./util.js";
 
 const GAME_API_BASE = `${API_BASE}/game`;
+let answerLocked = false;
 
 // select all UI elements
 const ui = {
@@ -50,6 +51,8 @@ async function loadCurrentQuestion() {
 
 // show the question loaded from the backend
 function renderQuestion(question) {
+    answerLocked = false;
+
     // update the UI with the question details
     ui.progressTitle.textContent = `Frage ${question.questionIndex}/${question.totalQuestions}`;
     ui.questionText.textContent = question.questionText;
@@ -64,6 +67,9 @@ function renderQuestion(question) {
         button.className = "answer-btn";
         button.innerHTML = `<span class="answer-key">${escapeHtml(answer.key || String.fromCharCode(65 + index))}</span><span>${escapeHtml(answer.text || "")}</span>`;
         button.addEventListener("click", () => {
+            if (answerLocked) return;
+
+            answerLocked = true;
             ui.answers.querySelectorAll(".answer-btn").forEach((item) => item.classList.remove("selected"));
             button.classList.add("selected");
             ui.statusLine.textContent = `Antwort ${escapeHtml(answer.key || String.fromCharCode(65 + index))} ausgewaehlt.`;

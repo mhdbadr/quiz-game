@@ -1,5 +1,10 @@
 .q-head {
     width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
 }
 
 .question-box {
@@ -13,9 +18,13 @@
     line-height: 1.45;
 }
 
+.question-meta {
+    text-align: center;
+}
+
 .answers-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
 }
 
@@ -25,25 +34,27 @@
     gap: 12px;
     width: 100%;
     padding: 14px 16px;
-    border: 1px solid rgba(15, 23, 42, 0.12);
+    border: 1px solid #d7e2f0;
     border-radius: 14px;
-    background: #fff;
-    color: #123;
+    background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+    color: #16324a;
     cursor: pointer;
     text-align: left;
     font: inherit;
-    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .answer-btn:hover {
     transform: translateY(-1px);
-    border-color: #1f7a8c;
-    box-shadow: 0 10px 24px rgba(31, 122, 140, 0.12);
+    border-color: #8fb6d9;
+    box-shadow: 0 10px 24px rgba(68, 108, 148, 0.12);
 }
 
 .answer-btn.selected {
-    border-color: #1f7a8c;
-    background: #e8f7fa;
+    border-color: #5f8fbd;
+    background: linear-gradient(180deg, #edf5ff 0%, #e3eefc 100%);
+    box-shadow: 0 10px 24px rgba(95, 143, 189, 0.16);
 }
 
 .answer-key {
@@ -53,25 +64,46 @@
     width: 32px;
     height: 32px;
     border-radius: 999px;
-    background: #1f7a8c;
-    color: #fff;
+    background: #e2ebf7;
+    color: #33506d;
+    border: 1px solid #bfd0e3;
     font-weight: 700;
     flex: 0 0 auto;
+}
+
+.answer-btn.selected .answer-key {
+    background: #5f8fbd;
+    color: #fff;
+    border-color: #5f8fbd;
 }
 
 .timer-badge {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 14px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.92);
-    border: 1px solid rgba(15, 23, 42, 0.08);
-    color: #123;
-    font-weight: 700;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font-weight: inherit;
+    font-size: inherit;
+}
+
+.question-timer {
+    margin-left: auto;
 }
 
 .timer-icon {
-    font-size: 0.75rem;
-    letter-spacing: 0.08em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+@media (max-width: 700px) {
+    .answers-grid {
+        grid-template-columns: 1fr;
+    }
 }
