@@ -20,8 +20,14 @@ public class GameService {
         this.jdbcPool = DatabaseClient.getInstance();
     }
 
-    // Load the first question of the currently active game session.
+    // Load the first question
     public void fetchCurrentQuestion(Handler<AsyncResult<JsonObject>> handler) {
+        fetchQuestionByIndex(1, handler);
+    }
+
+    // Load a question by its index in the active session.
+    public void fetchQuestionByIndex(int questionIndex, Handler<AsyncResult<JsonObject>> handler) {
+        // Query to find the active question for the current session
         jdbcPool.preparedQuery("""
                 SELECT gs.id AS session_id,
                        gs.round_length,
@@ -35,9 +41,11 @@ public class GameService {
                 JOIN questions q ON q.id = gsq.question_id
                 JOIN categories c ON c.id = q.category_id
                 WHERE gs.state IN ('COUNTDOWN', 'QUESTION', 'EVALUATION')
-                ORDER BY gs.id DESC, gsq.question_index ASC
+                  AND gsq.question_index = ?
+                ORDER BY gs.id DESC
                 LIMIT 1
-                """).execute(questionAr -> {
+                """).execute(Tuple.of(questionIndex), questionAr -> {
+            // Handle any database errors that occur during the query
             if (questionAr.failed()) {
                 handler.handle(Future.failedFuture(questionAr.cause()));
                 return;
@@ -54,7 +62,7 @@ public class GameService {
             Row row = iterator.next();
             Number sessionId = (Number) row.getValue("session_id");
             Number questionId = (Number) row.getValue("question_id");
-            Number questionIndex = (Number) row.getValue("question_index");
+            Number currentQuestionIndex = (Number) row.getValue("question_index");
 
             // Load the answer options for the question and build the final response JSON.
             loadQuestionOptions(questionId.longValue(), optionsRes -> {
@@ -65,7 +73,7 @@ public class GameService {
 
                 handler.handle(Future.succeededFuture(GameModel.question(
                         sessionId.longValue(),
-                        questionIndex.intValue(),
+                        currentQuestionIndex.intValue(),
                         fromRoundLength(row.getString("round_length")),
                         questionId.longValue(),
                         row.getString("question_text"),
