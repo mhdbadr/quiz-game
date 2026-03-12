@@ -284,8 +284,18 @@ async function requestGameApi(path, init) {
 async function toGameApiMessage(response, operation) {
     const rawMessage = await extractMessage(response);
     const message = rawMessage.toLowerCase().startsWith("<!doctype html") ? "" : rawMessage;
+    const isTechnicalMessage = /^\d{3}\b/.test(message.trim());
     if (response.status >= 500) {
         return "Controller-Dienst ist aktuell nicht erreichbar.";
+    }
+    if (response.status === 401) {
+        return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
+    }
+    if (response.status === 403) {
+        return "Aktion ist nicht erlaubt.";
+    }
+    if (operation === "register" && response.status === 404) {
+        return "Controller-API wurde nicht gefunden.";
     }
     if ((operation === "load" || operation === "lobby") && response.status === 404) {
         return "Controller-API wurde nicht gefunden.";
@@ -322,7 +332,22 @@ async function toGameApiMessage(response, operation) {
             return "Freigabe-API wurde nicht gefunden.";
         }
     }
-    return message || `${response.status} ${response.statusText}`;
+    if (message.length > 0 && !isTechnicalMessage) {
+        return message;
+    }
+    if (operation === "register") {
+        return "Controller konnte nicht registriert werden. Bitte Seite neu laden.";
+    }
+    if (operation === "load") {
+        return "Controller konnten nicht geladen werden. Bitte erneut versuchen.";
+    }
+    if (operation === "lobby") {
+        return "Lobby-Daten konnten nicht geladen werden. Bitte erneut versuchen.";
+    }
+    if (operation === "bind") {
+        return "Controller konnte nicht gebunden werden. Bitte erneut versuchen.";
+    }
+    return "Controller konnte nicht freigegeben werden. Bitte erneut versuchen.";
 }
 async function registerLocalController() {
     const response = await requestGameApi("/controllers/register", {
