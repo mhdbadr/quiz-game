@@ -43,6 +43,8 @@ public class GameStateManager {
     public void registerRoutes(Router router) {
         // Endpoint to fetch the current question for the question page
         router.get("/api/game/current-question").handler(this::handleCurrentQuestion);
+        // Endpoint to validate and save one answer
+        router.post("/api/game/answer").handler(this::handleAnswer);
         // Endpoint to move to the next question
         router.post("/api/game/next-question").handler(this::handleNextQuestion);
     }
@@ -84,6 +86,32 @@ public class GameStateManager {
             currentSequence.add(question.getInteger("questionIndex", nextIndex));
             currentQuestionIndex = question.getInteger("questionIndex", nextIndex);
             HttpResponseUtil.respondJson(ctx, 200, question);
+        });
+    }
+
+    // Check one answer and return the evaluation result for the current player.
+    private void handleAnswer(RoutingContext ctx) {
+        JsonObject body = ctx.body().asJsonObject();
+        if (body == null) {
+            HttpResponseUtil.respondError(ctx, 400, "Antwortdaten fehlen.");
+            return;
+        }
+
+        Long userId = body.getLong("userId");
+        Long questionId = body.getLong("questionId");
+        String selectedOption = body.getString("selectedOption");
+        Integer responseTimeMs = body.getInteger("responseTimeMs");
+
+        gameService.submitAnswer(userId, questionId, selectedOption, responseTimeMs, result -> {
+            if (result.failed()) {
+                String message = result.cause().getMessage();
+                int statusCode = "Keine aktive Frage gefunden.".equals(message) ? 404 : 400;
+                logger.error("Antwort konnte nicht bewertet werden.", result.cause());
+                HttpResponseUtil.respondError(ctx, statusCode, message);
+                return;
+            }
+
+            HttpResponseUtil.respondJson(ctx, 200, result.result());
         });
     }
 
