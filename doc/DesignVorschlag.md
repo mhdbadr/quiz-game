@@ -135,5 +135,21 @@ Payload-Beispiel:
   - Hardware-Tests: iti-mqtt.mni.thm.de:1883/9001 (TLS, nur im VPN erreichbar)
   - Umschalter: Env-Variable MQTT_BROKER_HOST
 
+---
+
+## 7. Projektentscheidung: Mehrfach-Login-Regel
+
+Diese Regel definiert, wie das System mit mehreren gleichzeitigen Logins desselben Accounts umgeht:
+
+- Ein Account darf sich mehrfach einloggen (z. B. neuer Browser-Tab oder anderes Geraet).
+- Ein Account darf aber nur **eine aktive Controller-Bindung** gleichzeitig besitzen.
+- Ein zweiter `POST /api/players/bind` fuer denselben Account wird mit `409 Conflict` abgelehnt.
+- Ein bestehendes Binding kann nur vom gleichen Account wieder geloest werden (`DELETE /api/players/bind/:userId` mit passendem Token), sonst `403 Forbidden`.
+- Es erfolgt **kein automatisches Verdraengen** (kein \"neuer Login kickt alten Login\").
+
+Begruendung:
+- Keine unerwarteten Session-Wechsel waehrend des Spiels.
+- Klare und sichere Zuordnung: 1 Spieler-Account <-> 1 aktiver Controller.
+- Einfach nachvollziehbares Verhalten im Fehlerfall.
 
 ---

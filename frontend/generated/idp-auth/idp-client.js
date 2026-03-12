@@ -24,8 +24,20 @@ function isLikelyHtml(message) {
     const normalized = message.trim().toLowerCase();
     return normalized.startsWith("<!doctype html") || normalized.startsWith("<html");
 }
-function buildDefaultMessage(response) {
-    return `${response.status} ${response.statusText} (${response.url})`;
+function isTechnicalStatusMessage(message) {
+    return /^\d{3}\b/.test(message.trim());
+}
+function buildDefaultMessage(operation) {
+    if (operation === "login") {
+        return "Login konnte nicht abgeschlossen werden. Bitte erneut versuchen.";
+    }
+    if (operation === "register") {
+        return "Registrierung konnte nicht abgeschlossen werden. Bitte erneut versuchen.";
+    }
+    if (operation === "me") {
+        return "Profildaten konnten nicht geladen werden. Bitte erneut versuchen.";
+    }
+    return "RFID-Aktion konnte nicht abgeschlossen werden. Bitte erneut versuchen.";
 }
 async function toUserMessage(response, operation) {
     const rawServerMessage = await extractServerMessage(response);
@@ -39,6 +51,9 @@ async function toUserMessage(response, operation) {
     if (operation === "login" && response.status === 401) {
         return "Benutzername oder Passwort ist falsch.";
     }
+    if (operation === "login" && response.status === 403) {
+        return "Anmeldung ist aktuell nicht erlaubt.";
+    }
     if (operation === "register") {
         if (response.status === 409) {
             return "Benutzername oder RFID ist bereits vergeben.";
@@ -50,12 +65,18 @@ async function toUserMessage(response, operation) {
     if (operation === "me" && response.status === 401) {
         return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
     }
+    if (operation === "me" && response.status === 403) {
+        return "Zugriff verweigert. Bitte neu einloggen.";
+    }
     if (operation === "rfid") {
         if (response.status === 400) {
             return serverMessage || "RFID-Format ist ungueltig.";
         }
         if (response.status === 401) {
             return "Sitzung abgelaufen oder ungueltig. Bitte neu einloggen.";
+        }
+        if (response.status === 403) {
+            return "RFID-Aktion ist fuer diesen Benutzer nicht erlaubt.";
         }
         if (response.status === 404) {
             if (serverMessage.toLowerCase().includes("user not found")) {
@@ -67,10 +88,10 @@ async function toUserMessage(response, operation) {
             return "Diese RFID ist bereits einem anderen Account zugeordnet.";
         }
     }
-    if (serverMessage.length > 0) {
+    if (serverMessage.length > 0 && !isTechnicalStatusMessage(serverMessage)) {
         return serverMessage;
     }
-    return buildDefaultMessage(response);
+    return buildDefaultMessage(operation);
 }
 function resolveBaseUrls() {
     const baseUrls = [IDP_BASE_URL];
