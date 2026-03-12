@@ -136,3 +136,20 @@ Payload example:
   - Switcher: Environment variable MQTT_BROKER_HOST
 
 ---
+
+## 7. Project Decision: Multiple Login Rule
+
+This rule defines how the system handles multiple simultaneous logins of the same account:
+
+- One account may log in multiple times (for example, another browser tab/device).
+- However, one account may only have **one active controller binding** at a time.
+- A second `POST /api/players/bind` for the same account is rejected with `409 Conflict`.
+- An existing binding can only be released by the same account (`DELETE /api/players/bind/:userId` with matching token), otherwise `403 Forbidden`.
+- There is **no automatic displacement** (no \"new login kicks old login\").
+
+Reasoning:
+- No unexpected session handover during gameplay.
+- Clear and secure mapping: 1 player account <-> 1 active controller.
+- Predictable behavior in error scenarios.
+
+---
