@@ -22,4 +22,17 @@ public class GameModel {
                 .put("answers", answers)
                 .put("remainingSeconds", 30);
     }
+
+    // Create the evaluation payload returned after an answer was checked.
+    public static JsonObject answerResult(Long sessionId, Long questionId, String selectedOption, String correctOption,
+                                          boolean correct, double points, int responseTimeMs) {
+        return new JsonObject()
+                .put("sessionId", sessionId)
+                .put("questionId", questionId)
+                .put("selectedOption", selectedOption)
+                .put("correctOption", correctOption)
+                .put("correct", correct)
+                .put("points", points)
+                .put("responseTimeMs", responseTimeMs);
+    }
 }
