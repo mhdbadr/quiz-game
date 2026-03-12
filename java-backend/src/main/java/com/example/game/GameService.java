@@ -54,6 +54,12 @@ public class GameService {
                 points_awarded = VALUES(points_awarded)
             """;
 
+    private static final String END_SESSION_SQL = """
+            UPDATE game_sessions
+            SET state = 'ENDED', ended_at = NOW()
+            WHERE id = ?
+            """;
+
     private final JDBCPool jdbcPool;
 
     // Create the service and reuse the shared database pool.
@@ -182,6 +188,26 @@ public class GameService {
                         safeResponseTime
                 )));
             });
+        });
+    }
+
+    // Mark the current game session as finished after the last question was evaluated.
+    public void finishSession(Long sessionId, Handler<AsyncResult<JsonObject>> handler) {
+        if (sessionId == null) {
+            handler.handle(Future.failedFuture("Session-ID fehlt."));
+            return;
+        }
+
+        jdbcPool.preparedQuery(END_SESSION_SQL).execute(Tuple.of(sessionId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(new JsonObject()
+                    .put("message", "Spiel beendet.")
+                    .put("state", "ENDED")
+                    .put("sessionId", sessionId)));
         });
     }
 
