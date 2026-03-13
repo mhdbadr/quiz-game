@@ -198,6 +198,54 @@ body {
     padding: 12px;
 }
 
+.lobby-shell-panel {
+    background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+}
+
+.lobby-shell {
+    display: grid;
+    gap: 14px;
+}
+
+.lobby-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background:
+        linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(234, 244, 255, 0.98)),
+        linear-gradient(135deg, var(--primary), #7dd3fc);
+}
+
+.lobby-banner-title {
+    font-size: 24px;
+    font-weight: 900;
+    color: #0f172a;
+}
+
+.lobby-banner-sub {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.lobby-banner-badge {
+    padding: 10px 14px;
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid rgba(77, 163, 255, .24);
+    color: #0b3a6a;
+    font-weight: 900;
+    white-space: nowrap;
+}
+
+.lobby-inner-panel {
+    background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+}
+
 .section-title {
     font-size: 13px;
     font-weight: 900;
@@ -337,6 +385,14 @@ body {
 
 .check input { accent-color: var(--primary); }
 
+.lobby-actions {
+    margin-top: 0;
+    display: flex;
+    justify-content: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
 .players {
     display: grid;
     gap: 10px;
@@ -399,4 +455,11 @@ body {
     border-color: rgba(148, 163, 184, .45);
     background: rgba(148, 163, 184, .18);
     color: #334155;
+}
+
+@media (max-width: 720px) {
+    .lobby-banner {
+        align-items: flex-start;
+        flex-direction: column;
+    }
 }
