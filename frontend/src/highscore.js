@@ -19,7 +19,6 @@ const ui = {
     refreshButton: qs("#refreshHighBtn"),
     backLobbyButton: qs("#backLobbyBtn"),
     lobbyButton: qs("#lobbyBtn"),
-    dashboardButton: qs("#dashboardBtn") || qs("#dasboardBtn"),
     logoutButton: qs("#logoutBtn"),
 };
 
@@ -67,13 +66,6 @@ function registerEvents() {
     if (ui.lobbyButton) {
         ui.lobbyButton.addEventListener("click", () => {
             window.location.href = "../public/lobby.html";
-        });
-    }
-
-    // TODO: Dashboard button to navigate to the dashboard page (not implemented yet)
-    if (ui.dashboardButton) {
-        ui.dashboardButton.addEventListener("click", () => {
-            window.alert("Dashboard folgt im naechsten Schritt.");
         });
     }
 
