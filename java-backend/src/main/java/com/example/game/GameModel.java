@@ -35,4 +35,12 @@ public class GameModel {
                 .put("points", points)
                 .put("responseTimeMs", responseTimeMs);
     }
+
+    // Create the payload returned by the round results page.
+    public static JsonObject sessionResults(Long sessionId, JsonArray results) {
+        return new JsonObject()
+                .put("sessionId", sessionId)
+                .put("results", results)
+                .put("count", results.size());
+    }
 }
