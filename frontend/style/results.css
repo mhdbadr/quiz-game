@@ -1,0 +1,187 @@
+.results-page {
+    --results-bg: #f3f7ff;
+    --results-panel: #ffffff;
+    --results-border: #dce9fb;
+    --results-accent: #2563eb;
+    --results-accent-dark: #0b3a6a;
+    --results-soft: #eef5ff;
+    --results-text: #0f172a;
+    background:
+        radial-gradient(circle at top right, rgba(77, 163, 255, 0.14), transparent 30%),
+        radial-gradient(circle at top left, rgba(125, 211, 252, 0.12), transparent 24%),
+        var(--results-bg);
+}
+
+.results-page .topbar {
+    background: rgba(255, 255, 255, 0.90);
+}
+
+.results-page .mark {
+    background: linear-gradient(135deg, #4da3ff, #7dd3fc);
+    color: #05315e;
+    box-shadow: 0 10px 24px rgba(77, 163, 255, 0.22);
+}
+
+.results-page .tab.active {
+    border-color: rgba(77, 163, 255, 0.38);
+    background: #eaf4ff;
+    color: var(--results-accent-dark);
+}
+
+.results-card {
+    border-color: var(--results-border);
+    box-shadow: 0 18px 34px rgba(146, 64, 14, 0.10);
+}
+
+.results-card-h {
+    background: linear-gradient(135deg, #4da3ff, #7dd3fc);
+    color: #05315e;
+}
+
+.results-panel {
+    border-color: var(--results-border);
+    background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+}
+
+.result-hint,
+.results-page #resultStatus {
+    color: #64748b;
+}
+
+.results-shell {
+    display: grid;
+    gap: 14px;
+}
+
+.results-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 20px;
+    border: 1px solid var(--results-border);
+    border-radius: 18px;
+    background:
+        linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(234, 244, 255, 0.98)),
+        linear-gradient(135deg, #4da3ff, #7dd3fc);
+}
+
+.banner-title {
+    font-size: 24px;
+    font-weight: 900;
+    color: var(--results-text);
+}
+
+.banner-sub {
+    margin-top: 4px;
+    color: #64748b;
+    font-size: 13px;
+}
+
+.results-badge {
+    padding: 10px 14px;
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid rgba(77, 163, 255, 0.24);
+    color: var(--results-accent-dark);
+    font-weight: 900;
+    white-space: nowrap;
+}
+
+.results-wrap {
+    border: none;
+    border-radius: 20px;
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 251, 255, 0.96));
+    box-shadow: inset 0 0 0 1px var(--results-border);
+}
+
+.results-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: transparent;
+}
+
+.results-table th,
+.results-table td {
+    padding: 14px 16px;
+    text-align: left;
+    font-size: 13px;
+}
+
+.results-table thead th {
+    background: #eef5ff;
+    color: var(--results-accent-dark);
+    font-weight: 900;
+    border-bottom: 1px solid var(--results-border);
+}
+
+.results-table tbody tr {
+    transition: transform 0.08s ease, background 0.12s ease;
+}
+
+.results-table tbody tr:hover {
+    transform: translateX(2px);
+    background: rgba(238, 245, 255, 0.88);
+}
+
+.results-table tbody tr + tr td {
+    border-top: 1px solid rgba(220, 233, 251, 0.9);
+}
+
+.results-table tbody tr:nth-child(1) {
+    background: linear-gradient(90deg, rgba(77, 163, 255, 0.14), rgba(255, 255, 255, 0.96));
+}
+
+.results-table tbody tr:nth-child(2) {
+    background: linear-gradient(90deg, rgba(125, 211, 252, 0.12), rgba(255, 255, 255, 0.96));
+}
+
+.results-table tbody tr:nth-child(3) {
+    background: linear-gradient(90deg, rgba(77, 163, 255, 0.08), rgba(255, 255, 255, 0.96));
+}
+
+.results-table tbody tr.is-me {
+    box-shadow: inset 4px 0 0 var(--results-accent);
+    background: linear-gradient(90deg, rgba(77, 163, 255, 0.16), rgba(255, 255, 255, 0.98));
+}
+
+.results-table .rank-badge {
+    display: inline-flex;
+    min-width: 34px;
+    justify-content: center;
+    padding: 7px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(77, 163, 255, 0.22);
+    background: #fff;
+    color: var(--results-accent-dark);
+    font-weight: 900;
+}
+
+.results-table .score-cell {
+    color: var(--results-accent-dark);
+    font-weight: 900;
+}
+
+.results-table .time-cell {
+    color: #64748b;
+    white-space: nowrap;
+}
+
+.results-actions {
+    margin-top: 16px;
+}
+
+.results-page .btn.primary {
+    border-color: rgba(77, 163, 255, 0.35);
+    background: linear-gradient(135deg, #4da3ff, #7dd3fc);
+    color: #05315e;
+}
+
+@media (max-width: 720px) {
+    .results-banner {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}
