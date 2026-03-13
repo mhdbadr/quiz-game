@@ -14,6 +14,7 @@ import java.util.Iterator;
 import java.util.Locale;
 
 public class GameService {
+    // load all relevant data for the current active question
     private static final String LOAD_ACTIVE_QUESTION_SQL = """
             SELECT gs.id AS session_id,
                    gs.round_length,
@@ -33,6 +34,7 @@ public class GameService {
             LIMIT 1
             """;
 
+    // load the four answer options for one question, ordered by option letter
     private static final String LOAD_OPTIONS_SQL = """
             SELECT option_letter, option_text
             FROM question_options
@@ -40,6 +42,7 @@ public class GameService {
             ORDER BY option_letter ASC
             """;
 
+    // save the submitted answer and the evaluation result
     private static final String SAVE_ANSWER_SQL = """
             INSERT INTO game_answers (
                 game_session_id, user_id, question_id, answered_option,
@@ -54,10 +57,17 @@ public class GameService {
                 points_awarded = VALUES(points_awarded)
             """;
 
+    // mark the session as ended after the last question was evaluated
     private static final String END_SESSION_SQL = """
             UPDATE game_sessions
             SET state = 'ENDED', ended_at = NOW()
             WHERE id = ?
+            """;
+
+    // remove old result rows for the same session
+    private static final String DELETE_SESSION_RESULTS_SQL = """
+            DELETE FROM game_session_results
+            WHERE game_session_id = ?
             """;
 
     // Save one final result row for every player who joined the round.
@@ -225,24 +235,32 @@ public class GameService {
             return;
         }
 
-        // First aggregate all answers into persistent round results.
-        jdbcPool.preparedQuery(SAVE_SESSION_RESULTS_SQL).execute(Tuple.of(sessionId), saveResults -> {
-            if (saveResults.failed()) {
-                handler.handle(Future.failedFuture(saveResults.cause()));
+        // Old result rows for the same session are removed first.
+        jdbcPool.preparedQuery(DELETE_SESSION_RESULTS_SQL).execute(Tuple.of(sessionId), deleted -> {
+            if (deleted.failed()) {
+                handler.handle(Future.failedFuture(deleted.cause()));
                 return;
             }
 
-            // Only after the results are stored is the session marked as finished.
-            jdbcPool.preparedQuery(END_SESSION_SQL).execute(Tuple.of(sessionId), query -> {
-                if (query.failed()) {
-                    handler.handle(Future.failedFuture(query.cause()));
+            // insert new result rows for all players who joined the session, based on their answers
+            jdbcPool.preparedQuery(SAVE_SESSION_RESULTS_SQL).execute(Tuple.of(sessionId), saved -> {
+                if (saved.failed()) {
+                    handler.handle(Future.failedFuture(saved.cause()));
                     return;
                 }
 
-                handler.handle(Future.succeededFuture(new JsonObject()
-                        .put("message", "Spiel beendet.")
-                        .put("state", "ENDED")
-                        .put("sessionId", sessionId)));
+                // end the session after the result is saved
+                jdbcPool.preparedQuery(END_SESSION_SQL).execute(Tuple.of(sessionId), query -> {
+                    if (query.failed()) {
+                        handler.handle(Future.failedFuture(query.cause()));
+                        return;
+                    }
+
+                    handler.handle(Future.succeededFuture(new JsonObject()
+                            .put("message", "Spiel beendet.")
+                            .put("state", "ENDED")
+                            .put("sessionId", sessionId)));
+                });
             });
         });
     }
