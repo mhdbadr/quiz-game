@@ -8,194 +8,51 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.jdbcclient.JDBCPool;
 import io.vertx.sqlclient.Row;
-import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.Tuple;
 
 import java.util.Iterator;
 
+// Import SQL-Queries to interact with the database.
+import static com.example.lobby.LobbySql.ABORT_OLD_GAMES_SQL;
+import static com.example.lobby.LobbySql.ADD_CATEGORY_SQL;
+import static com.example.lobby.LobbySql.CREATE_LOBBY_SQL;
+import static com.example.lobby.LobbySql.CREATE_USER_SQL;
+import static com.example.lobby.LobbySql.DELETE_CATEGORIES_SQL;
+import static com.example.lobby.LobbySql.DELETE_SESSION_QUESTIONS_SQL;
+import static com.example.lobby.LobbySql.FIND_ACTIVE_GAME_SQL;
+import static com.example.lobby.LobbySql.FIND_LOBBY_SQL;
+import static com.example.lobby.LobbySql.FIND_USER_SQL;
+import static com.example.lobby.LobbySql.JOIN_LOBBY_SQL;
+import static com.example.lobby.LobbySql.LOAD_CATEGORIES_SQL;
+import static com.example.lobby.LobbySql.LOAD_CONFIG_SQL;
+import static com.example.lobby.LobbySql.LOAD_PLAYERS_SQL;
+import static com.example.lobby.LobbySql.MATCHING_QUESTIONS_SQL;
+import static com.example.lobby.LobbySql.NOT_READY_SQL;
+import static com.example.lobby.LobbySql.SAVE_CONFIG_SQL;
+import static com.example.lobby.LobbySql.SAVE_SESSION_QUESTIONS_SQL;
+import static com.example.lobby.LobbySql.START_GAME_SQL;
+import static com.example.lobby.LobbySql.TOGGLE_READY_SQL;
+
+// Import helper methods needed for mapping database values and handling the countdown logic.
+import static com.example.lobby.LobbyValueMapper.fromRoundLength;
+import static com.example.lobby.LobbyValueMapper.hasText;
+import static com.example.lobby.LobbyValueMapper.mapPlayer;
+import static com.example.lobby.LobbyValueMapper.readInt;
+import static com.example.lobby.LobbyValueMapper.readLong;
+import static com.example.lobby.LobbyValueMapper.toRoundLength;
+import static com.example.lobby.LobbyValueMapper.isTrue;
+
 public class LobbyDbService {
-    private static final String FIND_LOBBY_SQL = """
-            SELECT id
-            FROM game_sessions
-            WHERE state = 'LOBBY'
-            ORDER BY id DESC
-            LIMIT 1
-            """;
-
-    private static final String CREATE_LOBBY_SQL = """
-            INSERT INTO game_sessions (round_length, state)
-            VALUES ('Q5', 'LOBBY')
-            """;
-
-    private static final String LOAD_CONFIG_SQL = """
-            SELECT round_length, allow_easy, allow_medium, allow_hard
-            FROM game_sessions
-            WHERE id = ?
-            LIMIT 1
-            """;
-
-    private static final String LOAD_CATEGORIES_SQL = """
-            SELECT c.name
-            FROM game_session_categories gsc
-            JOIN categories c ON c.id = gsc.category_id
-            WHERE gsc.game_session_id = ?
-            ORDER BY c.id ASC
-            """;
-
-    // This query builds the full player list for the lobby screen.
-    // Important:
-    // - all users stay visible
-    // - "ready" is only true for players inside the current lobby
-    // - players with an OFFLINE controller are marked as disconnected
-    // - the best highscore is shown as the score column
-    private static final String LOAD_PLAYERS_SQL = """
-            SELECT u.id AS user_id,
-                   COALESCE(u.display_name, u.username) AS username,
-                   CASE
-                       WHEN gsp.user_id IS NOT NULL
-                            AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
-                       THEN gsp.is_ready
-                       ELSE 0
-                   END AS is_ready,
-                   ctrl.controller_id AS controller_id,
-                   CASE
-                       WHEN ctrl.status = 'OFFLINE' THEN 1
-                       ELSE 0
-                   END AS disconnected,
-                   COALESCE(score.best_points, 0) AS score
-            FROM users u
-            LEFT JOIN game_session_players gsp
-                ON gsp.user_id = u.id
-               AND gsp.game_session_id = ?
-            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
-            LEFT JOIN (
-                SELECT user_id, MAX(total_points) AS best_points
-                FROM highscores
-                GROUP BY user_id
-            ) score ON score.user_id = u.id
-            ORDER BY
-                CASE
-                    WHEN gsp.user_id IS NOT NULL
-                         AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE') THEN 0
-                    ELSE 1
-                END,
-                username ASC
-            """;
-
-    private static final String FIND_USER_SQL = """
-            SELECT id
-            FROM users
-            WHERE username = ?
-            LIMIT 1
-            """;
-
-    private static final String CREATE_USER_SQL = """
-            INSERT INTO users (username, password_hash, display_name)
-            VALUES (?, ?, ?)
-            """;
-
-    private static final String JOIN_LOBBY_SQL = """
-            INSERT IGNORE INTO game_session_players (game_session_id, user_id, is_ready)
-            VALUES (?, ?, 0)
-            """;
-
-    private static final String TOGGLE_READY_SQL = """
-            UPDATE game_session_players
-            SET is_ready = CASE WHEN is_ready = 1 THEN 0 ELSE 1 END
-            WHERE game_session_id = ? AND user_id = ?
-            """;
-
-    private static final String SAVE_CONFIG_SQL = """
-            UPDATE game_sessions
-            SET round_length = ?, allow_easy = ?, allow_medium = ?, allow_hard = ?
-            WHERE id = ?
-            """;
-
-    private static final String DELETE_CATEGORIES_SQL = """
-            DELETE FROM game_session_categories
-            WHERE game_session_id = ?
-            """;
-
-    private static final String ADD_CATEGORY_SQL = """
-            INSERT IGNORE INTO game_session_categories (game_session_id, category_id)
-            SELECT ?, id
-            FROM categories
-            WHERE name = ?
-            """;
-
-    // A player blocks the game start when:
-    // - the player is not disconnected
-    // - and the player is not ready yet
-    private static final String NOT_READY_SQL = """
-            SELECT COUNT(*) AS count_value
-            FROM users u
-            LEFT JOIN game_session_players gsp
-                ON gsp.user_id = u.id
-               AND gsp.game_session_id = ?
-            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
-            WHERE (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
-              AND (gsp.user_id IS NULL OR gsp.is_ready = 0)
-            """;
-
-    // Counts how many questions match the current lobby config
-    // Only questions from the selected categories are counted
-    // The selected difficulty flags decide which difficulty values are allowed
-    private static final String MATCHING_QUESTIONS_SQL = """
-            SELECT gs.round_length, COUNT(q.id) AS count_value
-            FROM game_sessions gs
-            LEFT JOIN game_session_categories gsc ON gsc.game_session_id = gs.id
-            LEFT JOIN questions q ON q.category_id = gsc.category_id
-                AND q.is_active = 1
-                AND (
-                    (gs.allow_easy = 1 AND q.difficulty = 'EASY') OR
-                    (gs.allow_medium = 1 AND q.difficulty = 'MEDIUM') OR
-                    (gs.allow_hard = 1 AND q.difficulty = 'HARD')
-                )
-            WHERE gs.id = ?
-            GROUP BY gs.id, gs.round_length
-            """;
-
-    private static final String DELETE_SESSION_QUESTIONS_SQL = """
-            DELETE FROM game_session_questions
-            WHERE game_session_id = ?
-            """;
-
-    // When the game starts, the session gets a fixed random question set
-    private static final String SAVE_SESSION_QUESTIONS_SQL = """
-            INSERT INTO game_session_questions (game_session_id, question_index, question_id)
-            SELECT ?, picked.question_index, picked.question_id
-            FROM (
-                SELECT q.id AS question_id,
-                       ROW_NUMBER() OVER (ORDER BY RAND()) AS question_index
-                FROM game_sessions gs
-                JOIN game_session_categories gsc ON gsc.game_session_id = gs.id
-                JOIN questions q ON q.category_id = gsc.category_id
-                WHERE gs.id = ?
-                  AND q.is_active = 1
-                  AND (
-                      (gs.allow_easy = 1 AND q.difficulty = 'EASY') OR
-                      (gs.allow_medium = 1 AND q.difficulty = 'MEDIUM') OR
-                      (gs.allow_hard = 1 AND q.difficulty = 'HARD')
-                  )
-                ORDER BY RAND()
-                LIMIT ?
-            ) picked
-            """;
-
-    private static final String START_GAME_SQL = """
-            UPDATE game_sessions
-            SET state = 'COUNTDOWN', started_at = NOW()
-            WHERE id = ?
-            """;
-
-    private static final String ABORT_OLD_GAMES_SQL = """
-            UPDATE game_sessions
-            SET state = 'ABORTED', ended_at = NOW()
-            WHERE id <> ?
-              AND state IN ('COUNTDOWN', 'QUESTION', 'EVALUATION')
-            """;
+    // The lobby countdown should wait 3 seconds before the game starts.
+    private static final int COUNTDOWN_SECONDS = 3;
 
     private final JDBCPool db;
+
+    // True while the 3 second countdown is running.
+    private boolean countdownActive;
+
+    // Stores when the countdown ends, so the frontend can show remaining seconds.
+    private long countdownEndTimeMs;
 
     public LobbyDbService() {
         this.db = DatabaseClient.getInstance();
@@ -219,30 +76,62 @@ public class LobbyDbService {
 
     // return current lobby state, config and player list
     public void fetchLobbyState(Handler<AsyncResult<JsonObject>> handler) {
-        getLobbyId(lobby -> {
-            if (lobby.failed()) {
-                handler.handle(Future.failedFuture(lobby.cause()));
+        // If the game already started, the lobby page should switch to the question page
+        db.query(FIND_ACTIVE_GAME_SQL).execute(active -> {
+            if (active.failed()) {
+                handler.handle(Future.failedFuture(active.cause()));
                 return;
             }
 
-            Long lobbyId = lobby.result();
-            loadConfig(lobbyId, config -> {
-                if (config.failed()) {
-                    handler.handle(Future.failedFuture(config.cause()));
+            if (active.result().iterator().hasNext()) {
+                handler.handle(Future.succeededFuture(new JsonObject()
+                        .put("state", "COUNTDOWN")
+                        .put("countdownActive", false)
+                        .put("countdownSeconds", 0)
+                        .put("config", new JsonObject())
+                        .put("players", new JsonArray())));
+                return;
+            }
+
+            getLobbyId(lobby -> {
+                if (lobby.failed()) {
+                    handler.handle(Future.failedFuture(lobby.cause()));
                     return;
                 }
 
-                loadPlayers(lobbyId, players -> {
-                    if (players.failed()) {
-                        handler.handle(Future.failedFuture(players.cause()));
-                        return;
-                    }
+                Long lobbyId = lobby.result();
 
-                    handler.handle(Future.succeededFuture(new JsonObject()
-                            .put("state", "LOBBY")
-                            .put("config", config.result())
-                            .put("players", players.result())));
-                });
+                // If the countdown time is over, start the game now.
+                if (isCountdownExpired()) {
+                    startAfterCountdown(lobbyId, started -> loadLobbyStateAfterCountdown(lobbyId, handler));
+                    return;
+                }
+
+                loadLobbyStateAfterCountdown(lobbyId, handler);
+            });
+        });
+    }
+
+    // Load the normal lobby state and add the current countdown info for the frontend.
+    private void loadLobbyStateAfterCountdown(Long lobbyId, Handler<AsyncResult<JsonObject>> handler) {
+        loadConfig(lobbyId, config -> {
+            if (config.failed()) {
+                handler.handle(Future.failedFuture(config.cause()));
+                return;
+            }
+
+            loadPlayers(lobbyId, players -> {
+                if (players.failed()) {
+                    handler.handle(Future.failedFuture(players.cause()));
+                    return;
+                }
+
+                handler.handle(Future.succeededFuture(new JsonObject()
+                        .put("state", "LOBBY")
+                        .put("config", config.result())
+                        .put("players", players.result())
+                        .put("countdownActive", isCountdownRunning())
+                        .put("countdownSeconds", isCountdownRunning() ? remainingCountdownSeconds() : 0)));
             });
         });
     }
@@ -347,8 +236,8 @@ public class LobbyDbService {
         });
     }
 
-    // Start is only allowed when all non-disconnected players are ready
-    // and enough matching questions exist for the selected config.
+    // The game should only start when all active players are ready.
+    // First a small 3 second countdown starts.
     public void startGame(Handler<AsyncResult<JsonObject>> handler) {
         getLobbyId(lobby -> {
             if (lobby.failed()) {
@@ -369,19 +258,63 @@ public class LobbyDbService {
                         return;
                     }
 
-                    abortOldGames(lobbyId, aborted -> {
-                        if (aborted.failed()) {
-                            handler.handle(Future.failedFuture(aborted.cause()));
+                    synchronized (this) {
+                        // Do not start another countdown while one is already running.
+                        if (isCountdownRunning()) {
+                            handler.handle(Future.succeededFuture(new JsonObject()
+                                    .put("message", "Countdown laeuft bereits.")
+                                    .put("countdownActive", true)
+                                    .put("countdownSeconds", remainingCountdownSeconds())));
                             return;
                         }
 
-                        saveSessionQuestions(lobbyId, saved -> {
-                            if (saved.failed()) {
-                                handler.handle(Future.failedFuture(saved.cause()));
-                                return;
-                            }
+                        countdownActive = true;
+                        countdownEndTimeMs = System.currentTimeMillis() + (COUNTDOWN_SECONDS * 1000L);
+                    }
 
-                            startSession(lobbyId, handler);
+                    handler.handle(Future.succeededFuture(new JsonObject()
+                            .put("message", "3-Sekunden-Countdown gestartet.")
+                            .put("countdownActive", true)
+                            .put("countdownSeconds", COUNTDOWN_SECONDS)));
+                });
+            });
+        });
+    }
+
+    // This method is called after 3 seconds.
+    // The game only starts if everyone is still ready.
+    private void startAfterCountdown(Long lobbyId, Handler<AsyncResult<Void>> handler) {
+        ensureAllReady(lobbyId, ready -> {
+            if (ready.failed()) {
+                clearCountdown();
+                handler.handle(Future.succeededFuture());
+                return;
+            }
+
+            ensureEnoughQuestions(lobbyId, questions -> {
+                if (questions.failed()) {
+                    clearCountdown();
+                    handler.handle(Future.succeededFuture());
+                    return;
+                }
+
+                abortOldGames(lobbyId, aborted -> {
+                    if (aborted.failed()) {
+                        clearCountdown();
+                        handler.handle(Future.succeededFuture());
+                        return;
+                    }
+
+                    saveSessionQuestions(lobbyId, saved -> {
+                        if (saved.failed()) {
+                            clearCountdown();
+                            handler.handle(Future.succeededFuture());
+                            return;
+                        }
+
+                        startSession(lobbyId, started -> {
+                            clearCountdown();
+                            handler.handle(Future.succeededFuture());
                         });
                     });
                 });
@@ -404,20 +337,6 @@ public class LobbyDbService {
             }
             handler.handle(Future.succeededFuture(players));
         });
-    }
-
-    private JsonObject mapPlayer(Row row) {
-        Number score = (Number) row.getValue("score");
-
-        // MySQL/MariaDB can return tinyint columns as Number instead of Boolean.
-        // isTrue(...) keeps the JSON mapping stable for the frontend.
-        return new JsonObject()
-                .put("userId", row.getLong("user_id"))
-                .put("username", row.getString("username"))
-                .put("ready", isTrue(row.getValue("is_ready")))
-                .put("controllerId", row.getString("controller_id"))
-                .put("disconnected", isTrue(row.getValue("disconnected")))
-                .put("score", score == null ? 0 : score.doubleValue());
     }
 
     // Question count and difficulty flags are stored in game_sessions.
@@ -600,12 +519,53 @@ public class LobbyDbService {
                     return;
                 }
 
-                handler.handle(Future.succeededFuture(new JsonObject()
-                        .put("message", "Ready-Status aktualisiert.")));
+                // If someone is no longer ready, a running countdown must stop.
+                countNotReady(lobby.result(), count -> {
+                    if (count.failed()) {
+                        handler.handle(Future.failedFuture(count.cause()));
+                        return;
+                    }
+
+                    if (count.result() > 0) {
+                        cancelCountdown();
+                    }
+
+                    handler.handle(Future.succeededFuture(new JsonObject()
+                            .put("message", "Ready-Status aktualisiert.")));
+                });
             });
         });
     }
 
+    // The countdown is only active if it was started and the end time is in the future.
+    private synchronized boolean isCountdownRunning() {
+        return countdownActive && countdownEndTimeMs > System.currentTimeMillis();
+    }
+
+    // The countdown is expired if it was started and the end time is in the past.
+    private synchronized boolean isCountdownExpired() {
+        return countdownActive && countdownEndTimeMs <= System.currentTimeMillis();
+    }
+
+    // The remaining seconds are calculated from the current time and the countdown end time.
+    private synchronized int remainingCountdownSeconds() {
+        long remainingMs = Math.max(0L, countdownEndTimeMs - System.currentTimeMillis());
+        return (int) Math.max(1L, Math.ceil(remainingMs / 1000.0));
+    }
+
+    // Canceling the countdown when someone toggles back to not ready
+    private synchronized void cancelCountdown() {
+        clearCountdown();
+    }
+
+    // Clear the countdown state after the game starts or when the countdown is canceled.
+    private synchronized void clearCountdown() {
+        countdownActive = false;
+        countdownEndTimeMs = 0L;
+    }
+
+    // Load the current lobby config for the frontend.
+    // This includes question count, difficulties and selected categories.
     private void loadConfig(Long lobbyId, Handler<AsyncResult<JsonObject>> handler) {
         db.preparedQuery(LOAD_CONFIG_SQL).execute(Tuple.of(lobbyId), session -> {
             if (session.failed()) {
@@ -622,7 +582,6 @@ public class LobbyDbService {
             Row row = rows.next();
             JsonArray difficulties = new JsonArray();
             // The database stores enabled difficulties as three flags.
-            // The frontend expects a simple string list like ["easy", "hard"].
             if (isTrue(row.getValue("allow_easy"))) difficulties.add("easy");
             if (isTrue(row.getValue("allow_medium"))) difficulties.add("medium");
             if (isTrue(row.getValue("allow_hard"))) difficulties.add("hard");
@@ -646,6 +605,7 @@ public class LobbyDbService {
         });
     }
 
+    // The lobby session is loaded by its state "LOBBY". If no session exists yet, a new one is created.
     private void getLobbyId(Handler<AsyncResult<Long>> handler) {
         db.query(FIND_LOBBY_SQL).execute(found -> {
             if (found.failed()) {
@@ -685,6 +645,7 @@ public class LobbyDbService {
         });
     }
 
+    // Usernames are unique in the system. If a username is not found, null is returned.
     private void findUserId(String username, Handler<AsyncResult<Long>> handler) {
         db.preparedQuery(FIND_USER_SQL).execute(Tuple.of(username), query -> {
             if (query.failed()) {
@@ -702,6 +663,7 @@ public class LobbyDbService {
         });
     }
 
+    // If the username is not taken yet, a new user is created with a minimal user row.
     private void getOrCreateUserId(String username, Handler<AsyncResult<Long>> handler) {
         findUserId(username, user -> {
             if (user.failed()) {
@@ -724,51 +686,5 @@ public class LobbyDbService {
                 findUserId(username, handler);
             });
         });
-    }
-
-    private boolean hasText(JsonArray values, String expected) {
-        for (Object value : values) {
-            if (expected.equalsIgnoreCase(String.valueOf(value))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean isTrue(Object value) {
-        if (value instanceof Boolean bool) return bool;
-        if (value instanceof Number number) return number.intValue() == 1;
-        return false;
-    }
-
-    private String toRoundLength(Integer questionCount) {
-        if (questionCount == null || questionCount == 5) return "Q5";
-        if (questionCount == 10) return "Q10";
-        if (questionCount == 20) return "Q20";
-        return "Q5";
-    }
-
-    private int fromRoundLength(String roundLength) {
-        if ("Q10".equalsIgnoreCase(roundLength)) return 10;
-        if ("Q20".equalsIgnoreCase(roundLength)) return 20;
-        return 5;
-    }
-
-    private int readInt(RowSet<Row> rows, String column) {
-        Iterator<Row> iterator = rows.iterator();
-        if (!iterator.hasNext()) {
-            return 0;
-        }
-        return readInt(iterator.next(), column);
-    }
-
-    private int readInt(Row row, String column) {
-        Number value = (Number) row.getValue(column);
-        return value == null ? 0 : value.intValue();
-    }
-
-    private long readLong(Row row, String column) {
-        Number value = (Number) row.getValue(column);
-        return value.longValue();
     }
 }
