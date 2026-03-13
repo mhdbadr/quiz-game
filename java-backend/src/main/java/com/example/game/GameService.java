@@ -60,6 +60,33 @@ public class GameService {
             WHERE id = ?
             """;
 
+    // Save one final result row for every player who joined the round.
+    private static final String SAVE_SESSION_RESULTS_SQL = """
+            INSERT INTO game_session_results (
+                game_session_id, user_id, total_points, total_response_time_ms,
+                correct_count, answered_count, computed_at
+            )
+            SELECT gsp.game_session_id,
+                   gsp.user_id,
+                   COALESCE(SUM(ga.points_awarded), 0) AS total_points,
+                   COALESCE(SUM(ga.response_time_ms), 0) AS total_response_time_ms,
+                   COALESCE(SUM(CASE WHEN ga.is_correct = 1 THEN 1 ELSE 0 END), 0) AS correct_count,
+                   COUNT(ga.id) AS answered_count,
+                   NOW()
+            FROM game_session_players gsp
+            LEFT JOIN game_answers ga
+                ON ga.game_session_id = gsp.game_session_id
+               AND ga.user_id = gsp.user_id
+            WHERE gsp.game_session_id = ?
+            GROUP BY gsp.game_session_id, gsp.user_id
+            ON DUPLICATE KEY UPDATE
+                total_points = VALUES(total_points),
+                total_response_time_ms = VALUES(total_response_time_ms),
+                correct_count = VALUES(correct_count),
+                answered_count = VALUES(answered_count),
+                computed_at = VALUES(computed_at)
+            """;
+
     private final JDBCPool jdbcPool;
 
     // Create the service and reuse the shared database pool.
@@ -198,16 +225,25 @@ public class GameService {
             return;
         }
 
-        jdbcPool.preparedQuery(END_SESSION_SQL).execute(Tuple.of(sessionId), query -> {
-            if (query.failed()) {
-                handler.handle(Future.failedFuture(query.cause()));
+        // First aggregate all answers into persistent round results.
+        jdbcPool.preparedQuery(SAVE_SESSION_RESULTS_SQL).execute(Tuple.of(sessionId), saveResults -> {
+            if (saveResults.failed()) {
+                handler.handle(Future.failedFuture(saveResults.cause()));
                 return;
             }
 
-            handler.handle(Future.succeededFuture(new JsonObject()
-                    .put("message", "Spiel beendet.")
-                    .put("state", "ENDED")
-                    .put("sessionId", sessionId)));
+            // Only after the results are stored is the session marked as finished.
+            jdbcPool.preparedQuery(END_SESSION_SQL).execute(Tuple.of(sessionId), query -> {
+                if (query.failed()) {
+                    handler.handle(Future.failedFuture(query.cause()));
+                    return;
+                }
+
+                handler.handle(Future.succeededFuture(new JsonObject()
+                        .put("message", "Spiel beendet.")
+                        .put("state", "ENDED")
+                        .put("sessionId", sessionId)));
+            });
         });
     }
 
