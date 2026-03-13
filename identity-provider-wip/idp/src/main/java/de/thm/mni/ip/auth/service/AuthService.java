@@ -68,6 +68,29 @@ public class AuthService {
   }
 
   /**
+   * Authenticate a user with an RFID tag.
+   *
+   * @param rfidTag The RFID tag.
+   * @return The authenticated user.
+   */
+  public Future<User> authenticateByRfid(String rfidTag) {
+    final String normalizedRfidTag;
+    try {
+      normalizedRfidTag = normalizeRfidTag(rfidTag);
+    } catch (IllegalArgumentException ex) {
+      return Future.failedFuture(ex);
+    }
+
+    return userDB.findByRfidTag(normalizedRfidTag)
+      .map(searchResult -> {
+        if (searchResult.isEmpty()) {
+          throw new NoSuchElementException("RFID tag not found");
+        }
+        return searchResult.get();
+      });
+  }
+
+  /**
    * Retrieves a user by their ID.
    *
    * @param id The UUID of the user.
