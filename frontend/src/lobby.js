@@ -12,6 +12,7 @@ const state = {
     },
     selectedQuestionCount: 5,
     preserveLocalConfig: false,
+    countdownWasActive: false,
 };
 
 // references to the elements
@@ -45,14 +46,14 @@ async function initializeLobbyPage() {
     await loadCategories();
     await refreshLobby();
 
-    // refresh the lobby every 3 seconds to get updates from other players
+    // Refresh every second so the countdown can be displayed.
     setInterval(async () => {
         try {
             await refreshLobby();
         } catch (error) {
             setLobbyStatus(error.message || "Lobby konnte nicht aktualisiert werden.");
         }
-    }, 3000);
+    }, 1000);
 }
 
 // Event listeners for the lobby page controls.
@@ -86,8 +87,7 @@ function registerEvents() {
             await sendLobbyConfig();
             const response = await postJson(`${LOBBY_API_BASE}/start`, {});
             await refreshLobby();
-            setLobbyStatus(response.message || "Spiel gestartet.");
-            window.location.href = "../public/question.html";
+            setLobbyStatus(response.message || "Countdown gestartet.");
         } catch (error) {
             setLobbyStatus(error.message || "Spiel konnte nicht gestartet werden.");
         }
@@ -155,6 +155,26 @@ async function refreshLobby() {
         applyConfigToForm(lobby.config);
     }
     renderPlayers(lobby.players || []);
+    updateLobbyStatus(lobby);
+}
+
+// Show the countdown in the lobby and switch to the game page after the start.
+function updateLobbyStatus(lobby) {
+    if (lobby.countdownActive) {
+        state.countdownWasActive = true;
+        setLobbyStatus(`Spiel startet in ${Number(lobby.countdownSeconds || 0)}...`);
+        return;
+    }
+
+    if (state.countdownWasActive && lobby.state === "LOBBY") {
+        state.countdownWasActive = false;
+        setLobbyStatus("Countdown abgebrochen.");
+        return;
+    }
+
+    if (lobby.state === "COUNTDOWN") {
+        window.location.href = "../public/question.html";
+    }
 }
 
 // Load categories from the API and render them as checkboxes.
