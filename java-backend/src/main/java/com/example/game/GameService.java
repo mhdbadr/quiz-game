@@ -8,6 +8,7 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.jdbcclient.JDBCPool;
 import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.Tuple;
 
 import java.util.Iterator;
@@ -95,6 +96,23 @@ public class GameService {
                 correct_count = VALUES(correct_count),
                 answered_count = VALUES(answered_count),
                 computed_at = VALUES(computed_at)
+            """;
+
+    // Load the saved ranking of one round from game_session_results.
+    private static final String LOAD_SESSION_RESULTS_SQL = """
+            SELECT gsr.game_session_id,
+                   gsr.user_id,
+                   COALESCE(u.display_name, u.username) AS username,
+                   gsr.total_points,
+                   gsr.total_response_time_ms,
+                   gsr.correct_count,
+                   gsr.answered_count
+            FROM game_session_results gsr
+            JOIN users u ON u.id = gsr.user_id
+            WHERE gsr.game_session_id = ?
+            ORDER BY gsr.total_points DESC,
+                     gsr.total_response_time_ms ASC,
+                     username ASC
             """;
 
     private final JDBCPool jdbcPool;
@@ -265,6 +283,29 @@ public class GameService {
         });
     }
 
+    // Load the full round ranking for one finished session.
+    public void fetchSessionResults(Long sessionId, Handler<AsyncResult<JsonObject>> handler) {
+        if (sessionId == null) {
+            handler.handle(Future.failedFuture("Session-ID fehlt."));
+            return;
+        }
+
+        jdbcPool.preparedQuery(LOAD_SESSION_RESULTS_SQL).execute(Tuple.of(sessionId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            JsonObject payload = toSessionResults(query.result(), sessionId);
+            if (payload == null) {
+                handler.handle(Future.failedFuture("Keine Rundenergebnisse gefunden."));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(payload));
+        });
+    }
+
     // Load the active question row that belongs to the given question ID.
     private void loadActiveQuestionById(Long questionId, Handler<AsyncResult<Row>> handler) {
         jdbcPool.preparedQuery("""
@@ -358,5 +399,33 @@ public class GameService {
         if ("Q10".equalsIgnoreCase(roundLength)) return 10;
         if ("Q20".equalsIgnoreCase(roundLength)) return 20;
         return 5;
+    }
+
+    // Convert the result rows into the JSON format used by the result page.
+    private JsonObject toSessionResults(RowSet<Row> rows, Long sessionId) {
+        JsonArray results = new JsonArray();
+        int rank = 1;
+
+        for (Row row : rows) {
+            Number pointsValue = (Number) row.getValue("total_points");
+            Number responseTimeValue = (Number) row.getValue("total_response_time_ms");
+            Number correctValue = (Number) row.getValue("correct_count");
+            Number answeredValue = (Number) row.getValue("answered_count");
+
+            results.add(new JsonObject()
+                    .put("rank", rank++)
+                    .put("userId", row.getLong("user_id"))
+                    .put("username", row.getString("username"))
+                    .put("points", pointsValue == null ? 0 : pointsValue.doubleValue())
+                    .put("responseTimeMs", responseTimeValue == null ? 0 : responseTimeValue.longValue())
+                    .put("correctCount", correctValue == null ? 0 : correctValue.intValue())
+                    .put("answeredCount", answeredValue == null ? 0 : answeredValue.intValue()));
+        }
+
+        if (results.isEmpty()) {
+            return null;
+        }
+
+        return GameModel.sessionResults(sessionId, results);
     }
 }
