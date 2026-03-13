@@ -43,6 +43,8 @@ public class GameStateManager {
     public void registerRoutes(Router router) {
         // Endpoint to fetch the current question for the question page
         router.get("/api/game/current-question").handler(this::handleCurrentQuestion);
+        // Endpoint to fetch the saved round results
+        router.get("/api/game/results").handler(this::handleResults);
         // Endpoint to validate and save one answer
         router.post("/api/game/answer").handler(this::handleAnswer);
         // Endpoint to finish the session after the last question
@@ -135,6 +137,35 @@ public class GameStateManager {
 
             currentSequence.clear();
             currentQuestionIndex = 1;
+            HttpResponseUtil.respondJson(ctx, 200, result.result());
+        });
+    }
+
+    // Return the final ranking of one finished session.
+    private void handleResults(RoutingContext ctx) {
+        String sessionIdValue = ctx.request().getParam("sessionId");
+        if (sessionIdValue == null || sessionIdValue.isBlank()) {
+            HttpResponseUtil.respondError(ctx, 400, "Session-ID fehlt.");
+            return;
+        }
+
+        Long sessionId;
+        try {
+            sessionId = Long.parseLong(sessionIdValue);
+        } catch (NumberFormatException error) {
+            HttpResponseUtil.respondError(ctx, 400, "Session-ID ist ungueltig.");
+            return;
+        }
+
+        gameService.fetchSessionResults(sessionId, result -> {
+            if (result.failed()) {
+                String message = result.cause().getMessage();
+                int statusCode = "Keine Rundenergebnisse gefunden.".equals(message) ? 404 : 500;
+                logger.error("Rundenergebnisse konnten nicht geladen werden.", result.cause());
+                HttpResponseUtil.respondError(ctx, statusCode, message);
+                return;
+            }
+
             HttpResponseUtil.respondJson(ctx, 200, result.result());
         });
     }
