@@ -1,4 +1,4 @@
-import { API_BASE, qs, readStorage, escapeHtml, fetchJson, postJson } from "./util.js";
+import { API_BASE, qs, readStorage, writeStorage, escapeHtml, fetchJson, postJson } from "./util.js";
 
 const GAME_API_BASE = `${API_BASE}/game`;
 // Each question stays open for 30 seconds
@@ -209,7 +209,9 @@ async function finishGame() {
         const result = await postJson(`${GAME_API_BASE}/finish`, {
             sessionId: currentQuestion?.sessionId,
         });
+        writeStorage("game.lastSessionId", String(result.sessionId || currentQuestion?.sessionId || ""));
         ui.statusLine.textContent = result.message || "Spiel beendet.";
+        window.location.href = "../public/results.html";
     } catch (error) {
         ui.statusLine.textContent = error.message || "Spiel konnte nicht beendet werden.";
     }
