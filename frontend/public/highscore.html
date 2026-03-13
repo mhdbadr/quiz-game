@@ -38,43 +38,48 @@
     <div class="card">
         <div class="card-h">Highscores</div>
         <div class="card-b">
-            <div class="panel">
-                <div class="score-tabs" id="scoreTabs" aria-label="Highscore Filter">
-                    <button class="score-tab active" data-round-length="Q5">5 Fragen</button>
-                    <button class="score-tab" data-round-length="Q10">10 Fragen</button>
-                    <button class="score-tab" data-round-length="Q20">20 Fragen</button>
+            <div class="panel highscore-shell-panel">
+                <div class="highscore-shell">
+                    <div class="highscore-banner">
+                        <div>
+                            <div class="highscore-banner-title">Bestenliste</div>
+                            <div class="highscore-banner-sub">Die staerksten Ergebnisse ueber alle gespeicherten Runden</div>
+                        </div>
+                        <div class="highscore-banner-badge">Top Scores</div>
+                    </div>
+
+                    <div class="score-tabs" id="scoreTabs" aria-label="Highscore Filter">
+                        <button class="score-tab active" data-round-length="Q5">5 Fragen</button>
+                        <button class="score-tab" data-round-length="Q10">10 Fragen</button>
+                        <button class="score-tab" data-round-length="Q20">20 Fragen</button>
+                    </div>
+
+                    <div class="section-title section-title-row">
+                        <span id="tableTitle">Beste Spieler fuer 5 Fragen</span>
+                        <span class="tiny" id="roundInfo">Rundenlaenge: Q5</span>
+                    </div>
+
+                    <div class="table-wrap highscore-wrap">
+                        <table class="highscore-table">
+                            <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>User</th>
+                                <th>Score</th>
+                                <th>Zeit</th>
+                            </tr>
+                            </thead>
+                            <tbody id="highscoreTable"></tbody>
+                        </table>
+                    </div>
+
+                    <div class="right-actions">
+                        <button class="btn" id="refreshHighBtn">Refresh</button>
+                        <button class="btn primary" id="backLobbyBtn">Zur Lobby</button>
+                    </div>
+
+                    <div class="tiny" id="hsStatus">Highscores: -</div>
                 </div>
-
-                <div class="sp-12"></div>
-
-                <div class="section-title section-title-row">
-                    <span id="tableTitle">Beste Spieler für 5 Fragen</span>
-                    <span class="tiny" id="roundInfo">Rundenlaenge: Q5</span>
-                </div>
-
-                <div class="sp-12"></div>
-
-                <div class="table-wrap">
-                    <table class="highscore-table">
-                        <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>User</th>
-                            <th>Score</th>
-                            <th>Zeit</th>
-                        </tr>
-                        </thead>
-                        <tbody id="highscoreTable"></tbody>
-                    </table>
-                </div>
-
-                <div class="right-actions">
-                    <button class="btn" id="refreshHighBtn">Refresh</button>
-                    <button class="btn primary" id="backLobbyBtn">Zur Lobby</button>
-                </div>
-
-                <div class="sp-12"></div>
-                <div class="tiny" id="hsStatus">Highscores: -</div>
             </div>
         </div>
     </div>
