@@ -12,6 +12,8 @@ let currentQuestion = null;
 let selectedKey = null;
 // Stores the timestamp when the question was rendered
 let questionStartMs = 0;
+// Stores the measured answer time when the player clicked an option
+let selectedResponseTimeMs = null;
 // Interval ID for the visible question countdown
 let questionTimer = null;
 // Timeout ID for the delayed jump to the next question
@@ -66,6 +68,7 @@ function showLoadError(error) {
 function renderQuestion(question) {
     currentQuestion = question;
     selectedKey = null;
+    selectedResponseTimeMs = null;
     isLocked = false;
     questionStartMs = Date.now();
 
@@ -99,6 +102,8 @@ function selectAnswer(button, key) {
     }
 
     selectedKey = key;
+    // The score depends on the click time, not on when the timer reaches zero.
+    selectedResponseTimeMs = Math.min(Date.now() - questionStartMs, ANSWER_TIME_SECONDS * 1000);
     isLocked = true;
 
     ui.answers.querySelectorAll(".answer-btn").forEach((item) => {
@@ -137,11 +142,15 @@ function startQuestionTimer(seconds) {
 
 // The backend decides whether the answer was correct and how many points it gives.
 async function submitAnswer() {
+    const measuredResponseTimeMs = selectedResponseTimeMs == null
+        ? ANSWER_TIME_SECONDS * 1000
+        : selectedResponseTimeMs;
+
     return postJson(`${GAME_API_BASE}/answer`, {
         userId: Number(readStorage("lobby.playerId")),
         questionId: currentQuestion?.questionId,
         selectedOption: selectedKey,
-        responseTimeMs: Math.min(Date.now() - questionStartMs, ANSWER_TIME_SECONDS * 1000),
+        responseTimeMs: measuredResponseTimeMs,
     });
 }
 
