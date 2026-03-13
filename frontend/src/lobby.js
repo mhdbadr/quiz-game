@@ -27,7 +27,6 @@ const ui = {
     toggleReadyButton: qs("#toggleReadyBtn"),
     startButton: qs("#startGameBtn"),
     logoutButton: qs("#logoutBtn"),
-    dashboardButton: qs("#dashboardBtn") || qs("#dasboardBtn"),
     highscoresButton: qs("#highscoresBtn"),
 };
 
@@ -98,12 +97,6 @@ function registerEvents() {
         clearStorageKey("lobby.playerName");
         window.location.reload();
     });
-
-    if (ui.dashboardButton) {
-        ui.dashboardButton.addEventListener("click", () => {
-            window.alert("Dashboard folgt im naechsten Schritt.");
-        });
-    }
 
     if (ui.highscoresButton) {
         ui.highscoresButton.addEventListener("click", () => {
