@@ -7,8 +7,10 @@ import org.slf4j.LoggerFactory;
 
 import com.example.database.DatabaseClient;
 import com.example.game.GameStateManager;
+import com.example.highscore.HighscoreController;
 import com.example.http.HttpController;
 import com.example.http.HttpServerVerticle;
+import com.example.lobby.LobbyController;
 import com.example.mqtt.MqttVerticle;
 import com.example.object.ObjectController;
 import com.example.player.PlayerController;
@@ -26,7 +28,7 @@ public class MainVerticle extends AbstractVerticle {
     public void start(Promise<Void> startPromise) {
         setupJDBCPool();
 
-        GameStateManager.getInstance(vertx);
+        GameStateManager gameStateManager = GameStateManager.getInstance(vertx);
 
         MqttVerticle mqtt = new MqttVerticle();
         HttpServerVerticle http = new HttpServerVerticle();
@@ -34,7 +36,7 @@ public class MainVerticle extends AbstractVerticle {
         vertx.deployVerticle(mqtt);
         vertx.deployVerticle(http);
 
-        setupHttpVerticle(http);
+        setupHttpVerticle(http, gameStateManager);
 
         logger.info("🚀 Alle Verticles und GameStateManager gestartet.");
 
@@ -57,10 +59,13 @@ public class MainVerticle extends AbstractVerticle {
 
         final List<HttpController> controllers = List.of(
                 new ObjectController(vertx),
-                new PlayerController(vertx)
+                new PlayerController(vertx),
+                new LobbyController(vertx),
+                new HighscoreController(vertx)
         );
 
         controllers.forEach(it -> it.registerRoutes(httpVerticle.router));
+        gameStateManager.registerRoutes(httpVerticle.router);
     }
 
     public static void main(String[] args) {
