@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quiz Game - Frage</title>
+    <link rel="stylesheet" href="../style/lobby.css" />
+    <link rel="stylesheet" href="../style/question.css" />
+</head>
+<body>
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="brand">
+            <div class="mark">Q</div>
+            <div class="brand-title">
+                <strong>Quiz Game</strong>
+            </div>
+        </div>
+
+        <nav class="nav" aria-label="Navigation">
+            <button class="tab active" type="button">Question</button>
+            <button class="tab" id="backBtn" type="button">Lobby</button>
+        </nav>
+
+        <div class="userbar">
+            <div class="chip">
+                <span class="dot"></span>
+                <span id="meName"><b>-</b></span>
+            </div>
+        </div>
+    </div>
+</header>
+
+<div class="wrap">
+    <div class="card">
+        <div class="card-h">
+            <div class="q-head">
+                <div id="progressTitle">Frage 1/1</div>
+                <div class="timer-badge question-timer"><span class="timer-icon" aria-hidden="true">&#128337;</span> <span id="timer">30</span> Sekunden</div>
+            </div>
+        </div>
+
+        <div class="card-b">
+            <div class="panel">
+                <div class="question-box" id="questionText">Lade Frage...</div>
+
+                <div class="sp-12"></div>
+                <div class="tiny question-meta" id="metaLine">Kategorie: - | Schwierigkeit: -</div>
+
+                <div class="sp-14"></div>
+                <div class="answers-grid" id="answers"></div>
+
+                <div class="sp-12"></div>
+                <div class="tiny" id="statusLine">Warte auf Spielstatus...</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="../src/question.js"></script>
+</body>
+</html>

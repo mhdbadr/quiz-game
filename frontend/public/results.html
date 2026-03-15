@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quiz Game - Rundenergebnisse</title>
+    <link rel="stylesheet" href="../style/lobby.css" />
+    <link rel="stylesheet" href="../style/results.css" />
+</head>
+
+<body class="results-page">
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="brand">
+            <div class="mark">Q</div>
+            <div class="brand-title">
+                <strong>Quiz Game</strong>
+            </div>
+        </div>
+
+        <nav class="nav" aria-label="Navigation">
+            <button class="tab" id="highscoresBtn">Highscores</button>
+            <button class="tab" id="lobbyBtn">Lobby</button>
+            <button class="tab active" type="button">Ergebnisse</button>
+        </nav>
+
+        <div class="userbar">
+            <div class="chip">
+                <span class="dot"></span>
+                <span id="meLabel"><b>-</b></span>
+            </div>
+            <button class="btn" id="logoutBtn">Logout</button>
+        </div>
+    </div>
+</header>
+
+<div class="wrap">
+    <div class="card results-card">
+        <div class="card-h results-card-h">Rundenergebnisse</div>
+        <div class="card-b">
+            <div class="panel results-panel">
+                <div class="results-shell">
+                    <div class="results-banner">
+                        <div>
+                            <div class="banner-title">Spiel beendet</div>
+                            <div class="banner-sub">Alle Spieler dieser Runde im direkten Vergleich</div>
+                        </div>
+                        <div class="results-badge">Live Ranking</div>
+                    </div>
+
+                    <div class="table-wrap results-wrap">
+                        <table class="results-table">
+                            <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>User</th>
+                                <th>Score</th>
+                                <th>Zeit</th>
+                            </tr>
+                            </thead>
+                            <tbody id="resultTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="right-actions results-actions">
+                    <button class="btn" id="refreshResultsBtn">Refresh</button>
+                    <button class="btn primary" id="backLobbyBtn">Zur Lobby</button>
+                </div>
+
+                <div class="sp-12"></div>
+                <div class="tiny" id="resultStatus">Runde: -</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="../src/results.js"></script>
+</body>
+</html>

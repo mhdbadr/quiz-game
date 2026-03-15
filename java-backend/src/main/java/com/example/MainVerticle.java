@@ -55,7 +55,7 @@ public class MainVerticle extends AbstractVerticle {
         DatabaseClient.initialize(vertx, config);
     }
 
-    private void setupHttpVerticle(HttpServerVerticle httpVerticle) {
+    private void setupHttpVerticle(HttpServerVerticle httpVerticle, GameStateManager gameStateManager) {
 
         final List<HttpController> controllers = List.of(
                 new ObjectController(vertx),
