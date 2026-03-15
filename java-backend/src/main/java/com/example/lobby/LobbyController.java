@@ -5,6 +5,8 @@ import com.example.lobby.DbHandler.LobbyDbHandler;
 import io.vertx.core.Vertx;
 import io.vertx.ext.web.Router;
 
+// LobbyController is responsible for handling all lobby-related HTTP requests and delegating
+// them to the LobbyDbHandler for database operations.
 public class LobbyController implements HttpController {
     private final LobbyDbHandler dbHandler;
 
@@ -24,8 +26,9 @@ public class LobbyController implements HttpController {
         router.post("/api/lobby/join").handler(dbHandler::handleJoinPlayerInDb);
         // toggle ready status
         router.post("/api/lobby/toggle-ready").handler(dbHandler::handleToggleReadyInDb);
-        // update config and start the game
+        // update config
         router.post("/api/lobby/config").handler(dbHandler::handleConfigUpdateInDb);
+        // start the game
         router.post("/api/lobby/start").handler(dbHandler::handleStartInDb);
     }
 }
