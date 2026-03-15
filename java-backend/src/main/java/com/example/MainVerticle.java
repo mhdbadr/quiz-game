@@ -13,6 +13,7 @@ import com.example.http.HttpServerVerticle;
 import com.example.lobby.LobbyController;
 import com.example.mqtt.MqttVerticle;
 import com.example.object.ObjectController;
+import com.example.player.PlayerController;
 
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.Promise;
@@ -58,6 +59,7 @@ public class MainVerticle extends AbstractVerticle {
 
         final List<HttpController> controllers = List.of(
                 new ObjectController(vertx),
+                new PlayerController(vertx),
                 new LobbyController(vertx),
                 new HighscoreController(vertx)
         );
