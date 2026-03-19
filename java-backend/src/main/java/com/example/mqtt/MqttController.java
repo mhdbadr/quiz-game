@@ -229,6 +229,9 @@ public class MqttController {
             // Update the ready flag of the bound player
             playerService.updatePlayerReady(playerId, ready);
             logger.info("Ready-Status gesetzt: playerId={}, ready={}", playerId, ready);
+            eventBus.publish("game.ready.changed", new JsonObject()
+                    .put("playerId", playerId)
+                    .put("ready", ready));
         } catch (RuntimeException ex) {
             logger.warn("Ready fuer Spieler {} konnte nicht verarbeitet werden: {}", playerId, ex.getMessage());
         }

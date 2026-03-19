@@ -68,6 +68,9 @@ public class MqttVerticle extends AbstractVerticle {
             // Check for controllers that have missed the heartbeat and disconnect them
             for (var controller : playerService.disconnectControllersWithoutHeartbeat(HEARTBEAT_TIMEOUT_MS)) {
                 logger.warn("Controller disconnected after missed heartbeat: {}", controller.getControllerId());
+                eventBus.publish("game.ready.changed", new JsonObject()
+                        .put("controllerId", controller.getControllerId())
+                        .put("reason", "disconnect"));
 
                 // Publish the player status with disconnected=true for any player bound to this controller
                 playerService.getBindingByControllerId(controller.getControllerId()).ifPresent(binding ->
