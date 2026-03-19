@@ -3,6 +3,9 @@ getCheckboxValues, fetchJson, postJson, escapeHtml, } from "./util.js";
 
 // API base URL for lobby-related requests
 const LOBBY_API_BASE = `${API_BASE}/lobby`;
+// Polling intervals for refreshing the lobby state
+const LOBBY_POLL_INTERVAL_MS = 3000;
+const COUNTDOWN_POLL_INTERVAL_MS = 1000;
 
 // state of the lobby page
 const state = {
@@ -13,6 +16,9 @@ const state = {
     selectedQuestionCount: 5,
     preserveLocalConfig: false,
     countdownWasActive: false,
+    countdownActive: false,
+    refreshInProgress: false,
+    refreshTimerId: null,
 };
 
 // references to the elements
@@ -44,15 +50,7 @@ async function initializeLobbyPage() {
     await joinLobby();
     await loadCategories();
     await refreshLobby();
-
-    // Refresh every second so the countdown can be displayed.
-    setInterval(async () => {
-        try {
-            await refreshLobby();
-        } catch (error) {
-            setLobbyStatus(error.message || "Lobby konnte nicht aktualisiert werden.");
-        }
-    }, 1000);
+    scheduleNextRefresh(); // plan the next refresh after the initial load
 }
 
 // Event listeners for the lobby page controls.
@@ -143,16 +141,32 @@ async function joinLobby() {
 
 // Refresh the lobby state from the API and update the UI
 async function refreshLobby() {
+    // prevent the lobby from being refreshed multiple times in parallel
+    if (state.refreshInProgress) return;
+
+    // set the flag to indicate that a refresh is in progress
+    state.refreshInProgress = true;
+
+    try {
+    // Fetch the current lobby state from the API and update the UI accordingly
     const lobby = await fetchJson(`${LOBBY_API_BASE}/state`);
     if (lobby.config && !state.preserveLocalConfig) {
         applyConfigToForm(lobby.config);
     }
     renderPlayers(lobby.players || []);
     updateLobbyStatus(lobby);
+    } finally {
+        // reset the flag and schedule the next refresh regardless of success or failure
+        state.refreshInProgress = false;
+        scheduleNextRefresh();
+    }
 }
 
 // Show the countdown in the lobby and switch to the game page after the start.
 function updateLobbyStatus(lobby) {
+    // Update the countdown active state based on the lobby data
+    state.countdownActive = Boolean(lobby.countdownActive);
+
     if (lobby.countdownActive) {
         state.countdownWasActive = true;
         setLobbyStatus(`Spiel startet in ${Number(lobby.countdownSeconds || 0)}...`);
@@ -168,6 +182,26 @@ function updateLobbyStatus(lobby) {
     if (lobby.state === "COUNTDOWN") {
         window.location.href = "../public/question.html";
     }
+}
+
+// Schedule the next lobby refresh based on whether the countdown is active or not.
+function scheduleNextRefresh() {
+    // Clear any existing timer to avoid multiple timers running simultaneously
+    if (state.refreshTimerId) {
+        clearTimeout(state.refreshTimerId);
+    }
+
+
+    const nextDelay = state.countdownActive ? COUNTDOWN_POLL_INTERVAL_MS : LOBBY_POLL_INTERVAL_MS;
+    // Schedule the next refresh after the appropriate delay
+    state.refreshTimerId = window.setTimeout(async () => {
+        try {
+            await refreshLobby();
+        } catch (error) {
+            setLobbyStatus(error.message || "Lobby konnte nicht aktualisiert werden.");
+            scheduleNextRefresh();
+        }
+    }, nextDelay);
 }
 
 // Load categories from the API and render them as checkboxes.
