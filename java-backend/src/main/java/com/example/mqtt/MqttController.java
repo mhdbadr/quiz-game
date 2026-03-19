@@ -272,7 +272,10 @@ public class MqttController {
                 return;
             }
 
-            logger.info("Answer verarbeitet: {}", result.result().encode());
+            // publish the result for the player to MQTT clients using the MqttService
+            JsonObject playerResult = result.result().copy().put("playerId", playerId);
+            mqttService.publishPlayerResult(playerId, playerResult);
+            logger.info("Answer verarbeitet und Result gesendet: {}", playerResult.encode());
         });
     }
 
