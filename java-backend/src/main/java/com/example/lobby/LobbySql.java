@@ -84,9 +84,34 @@ public final class LobbySql {
             LIMIT 1
             """;
 
+    public static final String FIND_USER_BY_IDP_SQL = """
+            SELECT id
+            FROM users
+            WHERE idp_user_id = ?
+            LIMIT 1
+            """;
+
+    public static final String FIND_USER_WITH_IDP_BY_USERNAME_SQL = """
+            SELECT id, idp_user_id
+            FROM users
+            WHERE username = ?
+            LIMIT 1
+            """;
+
+    public static final String LINK_USER_TO_IDP_SQL = """
+            UPDATE users
+            SET idp_user_id = ?
+            WHERE id = ?
+            """;
+
     public static final String CREATE_USER_SQL = """
             INSERT INTO users (username, password_hash, display_name)
             VALUES (?, ?, ?)
+            """;
+
+    public static final String CREATE_USER_FROM_IDP_SQL = """
+            INSERT INTO users (username, password_hash, display_name, idp_user_id)
+            VALUES (?, ?, ?, ?)
             """;
 
     public static final String JOIN_LOBBY_SQL = """
