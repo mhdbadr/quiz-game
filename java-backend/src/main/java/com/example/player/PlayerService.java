@@ -97,6 +97,21 @@ public class PlayerService {
         return playerRepository.getAllBindings();
     }
 
+    // Return only players whose controllers are still connected.
+    public List<PlayerBinding> getActiveLobbyPlayers() {
+        // Filter the bindings to only include those whose controllers are still connected
+        var allPlayers = playerRepository.getAllBindings();
+        var activePlayers = new java.util.ArrayList<PlayerBinding>();
+
+        for (var player : allPlayers) {
+            if (player.isConnected()) {
+                activePlayers.add(player);
+            }
+        }
+
+        return activePlayers;
+    }
+
     // Get the player binding by userId, return empty if not found
     public Optional<PlayerBinding> getBindingByControllerId(String controllerId) {
         var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
