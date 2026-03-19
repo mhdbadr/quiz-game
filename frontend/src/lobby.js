@@ -1,8 +1,10 @@
 import { API_BASE, qs, qsa, readStorage, writeStorage, clearStorageKey,
-getCheckboxValues, fetchJson, postJson, escapeHtml, } from "./util.js";
+getCheckboxValues, fetchJson, postJson, escapeHtml, parseJsonResponse } from "./util.js";
 
 // API base URL for lobby-related requests
 const LOBBY_API_BASE = `${API_BASE}/lobby`;
+const TOKEN_STORAGE_KEY = "idp_access_token";
+const authToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
 
 // state of the lobby page
 const state = {
@@ -37,6 +39,11 @@ initializeLobbyPage().catch((error) => {
 
 // initialize the lobby page
 async function initializeLobbyPage() {
+    if (!authToken) {
+        redirectToLogin();
+        return;
+    }
+
     ensurePlayerName();
     registerEvents();
 
@@ -50,6 +57,10 @@ async function initializeLobbyPage() {
         try {
             await refreshLobby();
         } catch (error) {
+            if (shouldRedirectToLogin(error)) {
+                redirectToLogin();
+                return;
+            }
             setLobbyStatus(error.message || "Lobby konnte nicht aktualisiert werden.");
         }
     }, 1000);
@@ -95,7 +106,8 @@ function registerEvents() {
     ui.logoutButton.addEventListener("click", () => {
         clearStorageKey("lobby.playerId");
         clearStorageKey("lobby.playerName");
-        window.location.reload();
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        redirectToLogin();
     });
 
     if (ui.highscoresButton) {
@@ -127,16 +139,24 @@ function onConfigInputChange(event) {
 
 // add the player to the lobby via the database API
 async function joinLobby() {
-    const response = await postJson(`${LOBBY_API_BASE}/join`, {
-        name: state.player.name,
+    const response = await fetch(`${LOBBY_API_BASE}/join/me`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({}),
     });
+    const payload = await parseJsonResponse(response);
 
     // if the response doesn't contain a user ID, something went wrong
-    if (!response.userId) {
+    if (!payload.userId || !payload.username) {
         throw new Error("Join fehlgeschlagen.");
     }
 
-    state.player.id = String(response.userId);
+    state.player.id = String(payload.userId);
+    state.player.name = String(payload.username);
     persistPlayer();
     renderCurrentPlayerLabel();
 }
@@ -277,18 +297,24 @@ function applyConfigToForm(config) {
     });
 }
 
-// ensure the player has a name, either from storage or by asking the user
+// Show a temporary player label until the authenticated join returns username.
 function ensurePlayerName() {
     if (state.player.name) {
         renderCurrentPlayerLabel();
         return;
     }
 
-    // otherwise, ask the user for a name
-    const userInput = window.prompt("Dein Spielername:", "Spieler");
-    state.player.name = (userInput || "Spieler").trim();
-    writeStorage("lobby.playerName", state.player.name);
+    state.player.name = "-";
     renderCurrentPlayerLabel();
+}
+
+function shouldRedirectToLogin(error) {
+    const message = String(error?.message || "").toLowerCase();
+    return message.includes("unauthorized") || message.includes("401") || message.includes("403");
+}
+
+function redirectToLogin() {
+    window.location.href = "../pages/login.html";
 }
 
 // save the current player's ID and name to local storage
