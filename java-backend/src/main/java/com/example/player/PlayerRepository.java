@@ -16,9 +16,17 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class PlayerRepository {
 
+    // Eine gemeinsame Repository-Instanz fuer das ganze Backend.
+    private static final PlayerRepository INSTANCE = new PlayerRepository();
+
     private final Map<String, ControllerInfo> controllersById = new ConcurrentHashMap<>();
     private final Map<String, PlayerBinding> bindingsByUserId = new ConcurrentHashMap<>();
     private final Map<String, String> userIdByControllerId = new ConcurrentHashMap<>();
+
+    // Private Konstruktor, damit keine weiteren Instanzen erstellt werden koennen
+    public static PlayerRepository getInstance() {
+        return INSTANCE;
+    }
 
     public ControllerInfo upsertController(String controllerId, ControllerType controllerType) {
         return controllersById.compute(controllerId, (id, existing) -> {

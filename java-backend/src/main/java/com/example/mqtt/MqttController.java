@@ -1,5 +1,6 @@
 package com.example.mqtt;
 
+import com.example.player.PlayerService;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.eventbus.EventBus;
@@ -19,11 +20,13 @@ public class MqttController {
     private final MqttService mqttService;
     private final MqttClient mqttClient;
     private final EventBus eventBus;
+    private final PlayerService playerService;
 
     public MqttController(MqttClient mqttClient, Vertx vertx) {
         this.mqttClient = mqttClient;
         this.mqttService = new MqttService(mqttClient);
         this.eventBus = vertx.eventBus();
+        this.playerService = new PlayerService();
     }
 
     public void registerEventBusConsumers() {
@@ -127,7 +130,7 @@ public class MqttController {
             logger.info("Message received via MQTT. Topic: {}, Payload: {}", topic, payload);
 
             if (isControllerRegisterTopic(topic)) {
-                logger.info("MQTT controller register topic detected: {}", topic);
+                handleControllerRegister(topic, payload);
             } else if (isControllerPongTopic(topic)) {
                 logger.info("MQTT controller pong topic detected: {}", topic);
             } else if (isPlayerReadyTopic(topic)) {
@@ -148,6 +151,41 @@ public class MqttController {
         ));
     }
 
+    // Handle controller registration messages received via MQTT
+    private void handleControllerRegister(String topic, Buffer payload) {
+        // Extract the ControllerId from the MQTT topic
+        String controllerId = getControllerIdFromTopic(topic);
+        if (controllerId == null || controllerId.isBlank()) {
+            logger.warn("Controller-ID konnte nicht aus dem Topic gelesen werden: {}", topic);
+            return;
+        }
+
+        // parse the MQTT payload as a JsonObject
+        JsonObject body = parsePayload(payload);
+        if (body == null) {
+            logger.warn("Ungueltiges JSON beim Register fuer Controller {}", controllerId);
+            return;
+        }
+
+        // Extract the controllerType from the JSON payload
+        String controllerType = body.getString("controllerType");
+        if (controllerType == null || controllerType.isBlank()) {
+            logger.warn("controllerType fehlt fuer Controller {}", controllerId);
+            return;
+        }
+
+        try {
+            // Register the controller using the PlayerService and log the registration details
+            var controller = playerService.registerController(controllerId, controllerType);
+            logger.info("Controller registriert: id={}, type={}, status={}",
+                    controller.getControllerId(),
+                    controller.getControllerType(),
+                    controller.getStatus());
+        } catch (RuntimeException ex) {
+            logger.warn("Controller {} konnte nicht registriert werden: {}", controllerId, ex.getMessage());
+        }
+    }
+
     // Helper method to convert EventBus message body to JsonObject if possible
     private JsonObject asJson(Object body) {
         // If the body is already a JsonObject, return it directly
@@ -163,6 +201,32 @@ public class MqttController {
             }
         }
         return null;
+    }
+
+    // Helper method to parse MQTT payload as JsonObject, with error handling
+    private JsonObject parsePayload(Buffer payload) {
+        if (payload == null || payload.length() == 0) return new JsonObject();
+
+        try {
+            return payload.toJsonObject();
+        } catch (RuntimeException ex) {
+            logger.warn("Invalid MQTT JSON payload: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    // Extract ControllerId from the MQTT topic
+    private String getControllerIdFromTopic(String topic) {
+        String prefix = MqttTopics.getPrefix() + "controller/";
+        if (topic == null || !topic.startsWith(prefix) || !topic.endsWith("/register")) {
+            return null;
+        }
+
+        String rest = topic.substring(prefix.length()); // Remove the prefix to get "<controllerId>/register"
+        String[] parts = rest.split("/"); // Split the remaining string by "/" to separate the controllerId from "register"
+        if (parts.length < 2) return null;
+
+        return parts[0]; // return the ControllerId
     }
 
     // Identify if the topic matches the expected pattern for controller registration

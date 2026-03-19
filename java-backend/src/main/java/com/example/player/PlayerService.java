@@ -15,7 +15,8 @@ public class PlayerService {
     private final PlayerRepository playerRepository;
 
     public PlayerService() {
-        this(new PlayerRepository());
+        // Use the singleton instance of PlayerRepository for the service
+        this(PlayerRepository.getInstance());
     }
 
     public PlayerService(PlayerRepository playerRepository) {
