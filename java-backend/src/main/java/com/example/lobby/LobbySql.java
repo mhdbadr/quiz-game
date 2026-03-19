@@ -58,7 +58,14 @@ public final class LobbySql {
                    COALESCE(score.best_points, 0) AS score
             FROM game_session_players gsp
             JOIN users u ON u.id = gsp.user_id
-            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
+            LEFT JOIN controllers ctrl
+                ON ctrl.id = (
+                    SELECT c2.id
+                    FROM controllers c2
+                    WHERE c2.assigned_user_id = u.id
+                    ORDER BY c2.updated_at DESC, c2.id DESC
+                    LIMIT 1
+                )
             LEFT JOIN (
                 SELECT user_id, MAX(total_points) AS best_points
                 FROM highscores
@@ -143,7 +150,15 @@ public final class LobbySql {
     public static final String NOT_READY_SQL = """
             SELECT COUNT(*) AS count_value
             FROM game_session_players gsp
-            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
+            LEFT JOIN users u ON u.id = gsp.user_id
+            LEFT JOIN controllers ctrl
+                ON ctrl.id = (
+                    SELECT c2.id
+                    FROM controllers c2
+                    WHERE c2.assigned_user_id = u.id
+                    ORDER BY c2.updated_at DESC, c2.id DESC
+                    LIMIT 1
+                )
             WHERE gsp.game_session_id = ?
               AND gsp.is_ready = 0
               AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
