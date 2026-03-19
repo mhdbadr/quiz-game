@@ -132,7 +132,7 @@ public class MqttController {
             if (isControllerRegisterTopic(topic)) {
                 handleControllerRegister(topic, payload);
             } else if (isControllerPongTopic(topic)) {
-                logger.info("MQTT controller pong topic detected: {}", topic);
+                handleControllerPong(topic);
             } else if (isPlayerReadyTopic(topic)) {
                 logger.info("MQTT player ready topic detected: {}", topic);
             } else if (isPlayerAnswerTopic(topic)) {
@@ -186,6 +186,24 @@ public class MqttController {
         }
     }
 
+    // Handle controller pong messages received via MQTT
+    private void handleControllerPong(String topic) {
+        // Extract the ControllerId from the MQTT pong topic
+        String controllerId = getControllerIdFromPongTopic(topic);
+        if (controllerId == null || controllerId.isBlank()) {
+            logger.warn("Controller-ID konnte nicht aus dem Pong-Topic gelesen werden: {}", topic);
+            return;
+        }
+
+        try {
+            // Pong means the controller is still connected
+            playerService.markControllerConnected(controllerId);
+            logger.info("Controller per pong bestaetigt: {}", controllerId);
+        } catch (RuntimeException ex) {
+            logger.warn("Pong fuer Controller {} konnte nicht verarbeitet werden: {}", controllerId, ex.getMessage());
+        }
+    }
+
     // Helper method to convert EventBus message body to JsonObject if possible
     private JsonObject asJson(Object body) {
         // If the body is already a JsonObject, return it directly
@@ -227,6 +245,20 @@ public class MqttController {
         if (parts.length < 2) return null;
 
         return parts[0]; // return the ControllerId
+    }
+
+    // Extract ControllerId from the MQTT pong topic
+    private String getControllerIdFromPongTopic(String topic) {
+        String prefix = MqttTopics.getPrefix() + "controller/";
+        if (topic == null || !topic.startsWith(prefix) || !topic.endsWith("/pong")) {
+            return null;
+        }
+
+        String rest = topic.substring(prefix.length());
+        String[] parts = rest.split("/");
+        if (parts.length < 2) return null;
+
+        return parts[0];
     }
 
     // Identify if the topic matches the expected pattern for controller registration
