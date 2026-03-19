@@ -161,6 +161,35 @@ public class PlayerRepository {
         return disconnectedControllers;
     }
 
+    // Mark controllers as disconnected when they did not answer after a specific ping was sent.
+    public List<ControllerInfo> disconnectControllersWithoutPongSince(Instant pingSentAt) {
+        var disconnectedControllers = new ArrayList<ControllerInfo>();
+
+        for (var controller : controllersById.values()) {
+            // Only consider controllers that are still marked as connected
+            if (controller.getStatus() != ConnectionStatus.CONNECTED) {
+                continue;
+            }
+
+            // If the last heartbeat is after the ping was sent, it means the controller answered and is still alive.
+            if (controller.getLastHeartbeatAt().isAfter(pingSentAt)) {
+                continue;
+            }
+
+            controller.markDisconnected(); // Mark the controller as disconnected if it did not answer after the ping was sent
+            var binding = getBindingByControllerId(controller.getControllerId()).orElse(null);
+            if (binding != null) {
+                binding.setConnected(false);
+            }
+
+            disconnectedControllers.add(controller);
+        }
+
+        // Sort the disconnected controllers by their controllerId before returning
+        disconnectedControllers.sort(Comparator.comparing(ControllerInfo::getControllerId));
+        return disconnectedControllers;
+    }
+
     // update player ready status when they toggle ready/unready in the lobby
     public void updatePlayerReady(String userId, boolean ready) {
         var binding = bindingsByUserId.get(userId); // get the binding for the user

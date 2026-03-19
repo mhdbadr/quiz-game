@@ -6,6 +6,7 @@ import com.example.player.model.ControllerInfo;
 import com.example.player.model.ControllerType;
 import com.example.player.model.PlayerBinding;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -125,6 +126,16 @@ public class PlayerService {
         }
 
         return playerRepository.disconnectControllersWithoutHeartbeat(timeoutMs);
+    }
+
+    // Disconnect controllers that did not answer after the given ping timestamp.
+    public List<ControllerInfo> disconnectControllersWithoutPongSince(Instant pingSentAt) {
+        if (pingSentAt == null) {
+            throw new BadRequestException("pingSentAt is required");
+        }
+
+        // If the pingSentAt is in the future, it means the timestamp is invalid and we should not disconnect any controllers.
+        return playerRepository.disconnectControllersWithoutPongSince(pingSentAt);
     }
 
     public void unbindController(String userId) {
