@@ -7,6 +7,7 @@ import com.example.player.model.ControllerType;
 import com.example.player.model.PlayerBinding;
 
 import java.util.List;
+import java.util.Optional;
 
 public class PlayerService {
 
@@ -32,6 +33,11 @@ public class PlayerService {
 
     public List<ControllerInfo> getAvailableControllers() {
         return playerRepository.getAvailableControllers();
+    }
+
+    // Get all controllers regardless of their availability, sorted by controllerId
+    public List<ControllerInfo> getAllControllers() {
+        return playerRepository.getAllControllers();
     }
 
     // mark controller as connected when it connects to the server
@@ -89,6 +95,21 @@ public class PlayerService {
 
     public List<PlayerBinding> getLobbyPlayers() {
         return playerRepository.getAllBindings();
+    }
+
+    // Get the player binding by userId, return empty if not found
+    public Optional<PlayerBinding> getBindingByControllerId(String controllerId) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        return playerRepository.getBindingByControllerId(normalizedControllerId);
+    }
+
+    // Disconnect controllers that have not answered for too long.
+    public List<ControllerInfo> disconnectControllersWithoutHeartbeat(long timeoutMs) {
+        if (timeoutMs <= 0) {
+            throw new BadRequestException("timeoutMs must be greater than zero");
+        }
+
+        return playerRepository.disconnectControllersWithoutHeartbeat(timeoutMs);
     }
 
     public void unbindController(String userId) {

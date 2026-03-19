@@ -53,6 +53,13 @@ public class PlayerRepository {
         return controllers;
     }
 
+    // get all controllers regardless of their availability, sorted by controllerId
+    public List<ControllerInfo> getAllControllers() {
+        var controllers = new ArrayList<>(controllersById.values());
+        controllers.sort(Comparator.comparing(ControllerInfo::getControllerId));
+        return controllers;
+    }
+
     public Optional<PlayerBinding> getBindingByUserId(String userId) {
         return Optional.ofNullable(bindingsByUserId.get(userId));
     }
@@ -125,6 +132,33 @@ public class PlayerRepository {
         if (binding != null) {
             binding.setConnected(false);
         }
+    }
+
+    // Mark controllers as disconnected when no pong arrived within the timeout.
+    public List<ControllerInfo> disconnectControllersWithoutHeartbeat(long timeoutMs) {
+        var disconnectedControllers = new ArrayList<ControllerInfo>();
+        Instant cutoff = Instant.now().minusMillis(timeoutMs);
+
+        for (var controller : controllersById.values()) {
+            if (controller.getStatus() != ConnectionStatus.CONNECTED) {
+                continue;
+            }
+
+            if (controller.getLastHeartbeatAt().isAfter(cutoff)) {
+                continue;
+            }
+
+            controller.markDisconnected();
+            var binding = getBindingByControllerId(controller.getControllerId()).orElse(null);
+            if (binding != null) {
+                binding.setConnected(false);
+            }
+
+            disconnectedControllers.add(controller);
+        }
+
+        disconnectedControllers.sort(Comparator.comparing(ControllerInfo::getControllerId));
+        return disconnectedControllers;
     }
 
     // update player ready status when they toggle ready/unready in the lobby
