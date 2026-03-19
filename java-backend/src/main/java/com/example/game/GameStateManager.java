@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 
 import com.example.http.HttpResponseUtil;
+import com.example.player.PlayerService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,13 +24,20 @@ public class GameStateManager {
     private final List<Integer> currentSequence = Collections.synchronizedList(new ArrayList<>());
 
     private static GameStateManager instance;
+    private final Vertx vertx;
     private final EventBus eventBus;
     private final GameService gameService;
+    private final PlayerService playerService;
     private int currentQuestionIndex = 1; // Start with the first question by default
+    private long countdownTimerId = -1;
+    private int countdownSecondsLeft = 0;
 
     private GameStateManager(Vertx vertx) {
+        this.vertx = vertx;
         this.eventBus = vertx.eventBus();
         this.gameService = new GameService();
+        this.playerService = new PlayerService();
+        registerEventBusConsumers();
     }
 
     public static synchronized GameStateManager getInstance(Vertx vertx) {
@@ -51,6 +59,8 @@ public class GameStateManager {
         router.post("/api/game/finish").handler(this::handleFinishGame);
         // Endpoint to move to the next question
         router.post("/api/game/next-question").handler(this::handleNextQuestion);
+        // Endpoint to check whether all active players are ready
+        router.get("/api/game/ready-check").handler(this::handleReadyCheck);
     }
 
     // Return the current question as JSON and keep the local sequence in sync.
@@ -168,6 +178,115 @@ public class GameStateManager {
 
             HttpResponseUtil.respondJson(ctx, 200, result.result());
         });
+    }
+
+    // Return the current ready status of all active players.
+    private void handleReadyCheck(RoutingContext ctx) {
+        // Get the current active players to include the count in the response
+        var activePlayers = playerService.getActiveLobbyPlayers();
+
+        HttpResponseUtil.respondJson(ctx, 200, new JsonObject()
+                .put("allActivePlayersReady", areAllActivePlayersReady())
+                .put("activePlayerCount", activePlayers.size())
+                .put("countdownRunning", countdownTimerId != -1));
+    }
+
+    // Returns true only when there is at least one active player
+    // and every active player is ready.
+    private boolean areAllActivePlayersReady() {
+        // Get the current active players to check their ready status
+        var activePlayers = playerService.getActiveLobbyPlayers();
+        if (activePlayers.isEmpty()) return false; // No active players, so we cannot start the game
+
+        // Check if every active player is ready
+        for (var player : activePlayers) {
+            if (!player.isReady()) return false;
+        }
+
+        return true;
+    }
+
+    // Listen to changes in the ready status of players and evaluate whether to start or cancel the countdown
+    private void registerEventBusConsumers() {
+        eventBus.consumer("game.ready.changed", msg -> evaluateReadyState());
+    }
+
+    // Start a countdown when all active players are ready.
+    // Cancel it again when one active player is no longer ready.
+    private void evaluateReadyState() {
+        if (areAllActivePlayersReady()) {
+            startCountdownIfNeeded();
+            return;
+        }
+
+        cancelCountdown();
+        publishLobbyState();
+    }
+
+    // Start a countdown of 3 seconds and publish the remaining time every second.
+    private void startCountdownIfNeeded() {
+        // If there is already a countdown running, we do not start a new one.
+        if (countdownTimerId != -1) return;
+
+
+        countdownSecondsLeft = 3; // Start with 3 seconds for the players to get ready
+        // Publish the initial countdown state and the first tick
+        publishCountdownState();
+        publishCountdownTick(countdownSecondsLeft);
+
+        // Set up a timer to tick every second and publish the remaining time
+        countdownTimerId = vertx.setPeriodic(1000, timerId -> {
+            countdownSecondsLeft--;
+
+            // If there are still seconds left, publish the tick and wait for the next one
+            if (countdownSecondsLeft > 0) {
+                publishCountdownTick(countdownSecondsLeft);
+                return;
+            }
+
+            // Countdown has finished, so we can start the game and reset the timer
+            vertx.cancelTimer(timerId);
+            countdownTimerId = -1;
+            eventBus.publish("mqtt.game.state", new JsonObject()
+                    .put("state", "QUESTION")
+                    .put("sessionId", 0)
+                    .put("questionIndex", currentQuestionIndex)
+                    .put("totalQuestions", 0));
+        });
+    }
+
+    // Cancel the countdown and reset the timer and remaining seconds
+    private void cancelCountdown() {
+        if (countdownTimerId == -1) return;
+
+        vertx.cancelTimer(countdownTimerId);
+        countdownTimerId = -1;
+        countdownSecondsLeft = 0;
+    }
+
+    // Publish the lobby state with the current question index and total questions
+    private void publishLobbyState() {
+        eventBus.publish("mqtt.game.state", new JsonObject()
+                .put("state", "LOBBY")
+                .put("sessionId", 0)
+                .put("questionIndex", 0)
+                .put("totalQuestions", 0));
+    }
+
+    // Publish the countdown state with the current question index and total questions
+    private void publishCountdownState() {
+        eventBus.publish("mqtt.game.state", new JsonObject()
+                .put("state", "COUNTDOWN")
+                .put("sessionId", 0)
+                .put("questionIndex", currentQuestionIndex)
+                .put("totalQuestions", 0));
+    }
+
+    // Publish the remaining seconds of the countdown to update the UI for players
+    private void publishCountdownTick(int secondsLeft) {
+        eventBus.publish("mqtt.game.countdown", new JsonObject()
+                .put("sessionId", 0)
+                .put("secondsLeft", secondsLeft));
     }
 
 }
