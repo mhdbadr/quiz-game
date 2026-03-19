@@ -1,5 +1,6 @@
 package com.example.mqtt;
 
+import com.example.game.GameService;
 import com.example.player.PlayerService;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -21,12 +22,14 @@ public class MqttController {
     private final MqttClient mqttClient;
     private final EventBus eventBus;
     private final PlayerService playerService;
+    private final GameService gameService;
 
     public MqttController(MqttClient mqttClient, Vertx vertx) {
         this.mqttClient = mqttClient;
         this.mqttService = new MqttService(mqttClient);
         this.eventBus = vertx.eventBus();
         this.playerService = new PlayerService();
+        this.gameService = new GameService();
     }
 
     public void registerEventBusConsumers() {
@@ -136,7 +139,7 @@ public class MqttController {
             } else if (isPlayerReadyTopic(topic)) {
                 handlePlayerReady(topic, payload);
             } else if (isPlayerAnswerTopic(topic)) {
-                logger.info("MQTT player answer topic detected: {}", topic);
+                handlePlayerAnswer(topic, payload);
             } else {
                 logger.info("Handler for topic {} is not implemented", topic);
             }
@@ -229,6 +232,45 @@ public class MqttController {
         } catch (RuntimeException ex) {
             logger.warn("Ready fuer Spieler {} konnte nicht verarbeitet werden: {}", playerId, ex.getMessage());
         }
+    }
+
+    // Handle player answer messages received via MQTT
+    private void handlePlayerAnswer(String topic, Buffer payload) {
+        // For now we assume the ID in the topic is the numeric userId.
+        String playerId = getIdFromTopic(topic, "player", "answer");
+        if (playerId == null || playerId.isBlank()) {
+            logger.warn("Player-ID konnte nicht aus dem Answer-Topic gelesen werden: {}", topic);
+            return;
+        }
+
+        Long userId;
+        try {
+            userId = Long.parseLong(playerId);
+        } catch (NumberFormatException ex) {
+            logger.warn("Player-ID ist keine gueltige userId: {}", playerId);
+            return;
+        }
+
+        // Read the JSON payload.
+        JsonObject body = parsePayload(payload);
+        if (body == null) {
+            logger.warn("Ungueltiges JSON bei Answer fuer Spieler {}", playerId);
+            return;
+        }
+
+        Long questionId = body.getLong("questionId");
+        String selectedOption = body.getString("selectedOption");
+        Integer responseTimeMs = body.getInteger("responseTimeMs");
+
+        // Pass the answer to the game service for validation and saving.
+        gameService.submitAnswer(userId, questionId, selectedOption, responseTimeMs, result -> {
+            if (result.failed()) {
+                logger.warn("Answer fuer Spieler {} konnte nicht verarbeitet werden: {}", playerId, result.cause().getMessage());
+                return;
+            }
+
+            logger.info("Answer verarbeitet: {}", result.result().encode());
+        });
     }
 
     // Helper method to convert EventBus message body to JsonObject if possible
