@@ -134,7 +134,7 @@ public class MqttController {
             } else if (isControllerPongTopic(topic)) {
                 handleControllerPong(topic);
             } else if (isPlayerReadyTopic(topic)) {
-                logger.info("MQTT player ready topic detected: {}", topic);
+                handlePlayerReady(topic, payload);
             } else if (isPlayerAnswerTopic(topic)) {
                 logger.info("MQTT player answer topic detected: {}", topic);
             } else {
@@ -154,7 +154,7 @@ public class MqttController {
     // Handle controller registration messages received via MQTT
     private void handleControllerRegister(String topic, Buffer payload) {
         // Extract the ControllerId from the MQTT topic
-        String controllerId = getControllerIdFromTopic(topic);
+        String controllerId = getIdFromTopic(topic, "controller", "register");
         if (controllerId == null || controllerId.isBlank()) {
             logger.warn("Controller-ID konnte nicht aus dem Topic gelesen werden: {}", topic);
             return;
@@ -189,7 +189,7 @@ public class MqttController {
     // Handle controller pong messages received via MQTT
     private void handleControllerPong(String topic) {
         // Extract the ControllerId from the MQTT pong topic
-        String controllerId = getControllerIdFromPongTopic(topic);
+        String controllerId = getIdFromTopic(topic, "controller", "pong");
         if (controllerId == null || controllerId.isBlank()) {
             logger.warn("Controller-ID konnte nicht aus dem Pong-Topic gelesen werden: {}", topic);
             return;
@@ -201,6 +201,33 @@ public class MqttController {
             logger.info("Controller per pong bestaetigt: {}", controllerId);
         } catch (RuntimeException ex) {
             logger.warn("Pong fuer Controller {} konnte nicht verarbeitet werden: {}", controllerId, ex.getMessage());
+        }
+    }
+
+    // Handle player ready messages received via MQTT
+    private void handlePlayerReady(String topic, Buffer payload) {
+        // Extract the playerId from the MQTT ready topic
+        String playerId = getIdFromTopic(topic, "player", "ready");
+        if (playerId == null || playerId.isBlank()) {
+            logger.warn("Player-ID konnte nicht aus dem Ready-Topic gelesen werden: {}", topic);
+            return;
+        }
+
+        // Read the JSON payload
+        JsonObject body = parsePayload(payload);
+        if (body == null) {
+            logger.warn("Ungueltiges JSON beim Ready fuer Spieler {}", playerId);
+            return;
+        }
+
+        boolean ready = body.getBoolean("ready", false);
+
+        try {
+            // Update the ready flag of the bound player
+            playerService.updatePlayerReady(playerId, ready);
+            logger.info("Ready-Status gesetzt: playerId={}, ready={}", playerId, ready);
+        } catch (RuntimeException ex) {
+            logger.warn("Ready fuer Spieler {} konnte nicht verarbeitet werden: {}", playerId, ex.getMessage());
         }
     }
 
@@ -233,32 +260,24 @@ public class MqttController {
         }
     }
 
-    // Extract ControllerId from the MQTT topic
-    private String getControllerIdFromTopic(String topic) {
-        String prefix = MqttTopics.getPrefix() + "controller/";
-        if (topic == null || !topic.startsWith(prefix) || !topic.endsWith("/register")) {
+    /**
+     * Extracts the ID from the MQTT topic based on the expected pattern for the given type and action.
+     * @param topic The MQTT topic to extract the ID from
+     * @param type The type of the topic (e.g. "controller" or "player")
+     * @param action The action of the topic (e.g. "register", "pong", "ready", "answer")
+     */
+    private String getIdFromTopic(String topic, String type, String action) {
+        String prefix = MqttTopics.getPrefix() + type + "/"; // Set the expected prefix based on the type
+        if (topic == null || !topic.startsWith(prefix) || !topic.endsWith("/" + action)) {
             return null;
         }
 
-        String rest = topic.substring(prefix.length()); // Remove the prefix to get "<controllerId>/register"
-        String[] parts = rest.split("/"); // Split the remaining string by "/" to separate the controllerId from "register"
-        if (parts.length < 2) return null;
-
-        return parts[0]; // return the ControllerId
-    }
-
-    // Extract ControllerId from the MQTT pong topic
-    private String getControllerIdFromPongTopic(String topic) {
-        String prefix = MqttTopics.getPrefix() + "controller/";
-        if (topic == null || !topic.startsWith(prefix) || !topic.endsWith("/pong")) {
-            return null;
-        }
-
+        // Remove the prefix and action suffix from the topic to isolate the ID
         String rest = topic.substring(prefix.length());
         String[] parts = rest.split("/");
         if (parts.length < 2) return null;
 
-        return parts[0];
+        return parts[0]; // The ID is the first part before the action
     }
 
     // Identify if the topic matches the expected pattern for controller registration
