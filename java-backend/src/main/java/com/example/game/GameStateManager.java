@@ -1,8 +1,10 @@
 package com.example.game;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 import com.example.http.HttpResponseUtil;
 import com.example.player.PlayerService;
@@ -29,8 +31,9 @@ public class GameStateManager {
     private final GameService gameService;
     private final PlayerService playerService;
     private int currentQuestionIndex = 1; // Start with the first question by default
-    private long countdownTimerId = -1;
-    private int countdownSecondsLeft = 0;
+    private long countdownTimerId = -1; // Timer ID for the countdown, -1 means no countdown is running
+    private int countdownSecondsLeft = 0; // Remaining seconds for the countdown
+    private long preQuestionTimerId = -1; // Timer ID for the pre-question check, -1 means no pre-question check is running
 
     private GameStateManager(Vertx vertx) {
         this.vertx = vertx;
@@ -220,6 +223,7 @@ public class GameStateManager {
         }
 
         cancelCountdown();
+        cancelPreQuestionCheck();
         publishLobbyState();
     }
 
@@ -247,11 +251,7 @@ public class GameStateManager {
             // Countdown has finished, so we can start the game and reset the timer
             vertx.cancelTimer(timerId);
             countdownTimerId = -1;
-            eventBus.publish("mqtt.game.state", new JsonObject()
-                    .put("state", "QUESTION")
-                    .put("sessionId", 0)
-                    .put("questionIndex", currentQuestionIndex)
-                    .put("totalQuestions", 0));
+            startPreQuestionCheck();
         });
     }
 
@@ -262,6 +262,59 @@ public class GameStateManager {
         vertx.cancelTimer(countdownTimerId);
         countdownTimerId = -1;
         countdownSecondsLeft = 0;
+    }
+
+    // Cancel the pre-question check timer if it is still running
+    private void cancelPreQuestionCheck() {
+        if (preQuestionTimerId == -1) return;
+
+        vertx.cancelTimer(preQuestionTimerId);
+        preQuestionTimerId = -1; // Reset the pre-question timer
+    }
+
+    // Send a short ping before the question starts and disconnect controllers
+    // that do not answer within 3 seconds
+    private void startPreQuestionCheck() {
+        if (preQuestionTimerId != -1) return;
+
+        Instant pingSentAt = Instant.now(); // Record the time when the ping was sent
+
+        // Publish a ping to all controllers to check if they are still responsive before the question starts
+        for (var controller : playerService.getAllControllers()) {
+            if (!"CONNECTED".equals(controller.getStatus().name())) {
+                continue;
+            }
+
+            eventBus.publish("mqtt.controller.ping", new JsonObject()
+                    .put("controllerId", controller.getControllerId())
+                    .put("requestId", UUID.randomUUID().toString())
+                    .put("kind", "pre-question"));
+        }
+
+        // set up a timer to check for controllers that did not answer the pre-question ping and disconnect them
+        preQuestionTimerId = vertx.setTimer(3000, timerId -> {
+            preQuestionTimerId = -1;
+
+            // Disconnect controllers that did not answer the pre-question ping and publish their status as disconnected
+            for (var controller : playerService.disconnectControllersWithoutPongSince(pingSentAt)) {
+                logger.warn("Controller disconnected during pre-question ping: {}", controller.getControllerId());
+                eventBus.publish("game.ready.changed", new JsonObject()
+                        .put("controllerId", controller.getControllerId())
+                        .put("reason", "pre-question-timeout"));
+
+                // Publish the player status with disconnected=true for any player bound to this controller
+                playerService.getBindingByControllerId(controller.getControllerId()).ifPresent(binding ->
+                        eventBus.publish("mqtt.player.status", new JsonObject()
+                                .put("playerId", binding.getUserId())
+                                .put("username", binding.getUsername())
+                                .put("controllerId", binding.getControllerId())
+                                .put("ready", binding.isReady())
+                                .put("disconnected", true)
+                                .put("score", 0.0)));
+            }
+
+            publishQuestionState();
+        });
     }
 
     // Publish the lobby state with the current question index and total questions
@@ -287,6 +340,15 @@ public class GameStateManager {
         eventBus.publish("mqtt.game.countdown", new JsonObject()
                 .put("sessionId", 0)
                 .put("secondsLeft", secondsLeft));
+    }
+
+    // Publish the question state with the current question index and total questions
+    private void publishQuestionState() {
+        eventBus.publish("mqtt.game.state", new JsonObject()
+                .put("state", "QUESTION")
+                .put("sessionId", 0)
+                .put("questionIndex", currentQuestionIndex)
+                .put("totalQuestions", 0));
     }
 
 }
