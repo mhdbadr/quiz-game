@@ -34,6 +34,12 @@ public class PlayerService {
         return playerRepository.getAvailableControllers();
     }
 
+    // mark controller as connected when it connects to the server
+    public void markControllerConnected(String controllerId) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        playerRepository.updateControllerStatus(normalizedControllerId, ConnectionStatus.CONNECTED);
+    }
+
     public PlayerBinding bindController(BindControllerRequest request) {
         if (request == null) {
             throw new BadRequestException("Request body is required");
