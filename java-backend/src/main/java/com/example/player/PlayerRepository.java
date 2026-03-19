@@ -126,4 +126,12 @@ public class PlayerRepository {
             binding.setConnected(false);
         }
     }
+
+    // update player ready status when they toggle ready/unready in the lobby
+    public void updatePlayerReady(String userId, boolean ready) {
+        var binding = bindingsByUserId.get(userId); // get the binding for the user
+        if (binding == null) return;
+
+        binding.setReady(ready); // update the ready status in the binding
+    }
 }
