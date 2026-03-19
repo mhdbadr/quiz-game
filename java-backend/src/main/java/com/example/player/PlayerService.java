@@ -40,6 +40,12 @@ public class PlayerService {
         playerRepository.updateControllerStatus(normalizedControllerId, ConnectionStatus.CONNECTED);
     }
 
+    // Update controller status to disconnected when it disconnects from the server
+    public void updatePlayerReady(String userId, boolean ready) {
+        var normalizedUserId = requireNonBlank(userId, "userId is required");
+        playerRepository.updatePlayerReady(normalizedUserId, ready);
+    }
+
     public PlayerBinding bindController(BindControllerRequest request) {
         if (request == null) {
             throw new BadRequestException("Request body is required");
