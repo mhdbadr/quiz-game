@@ -344,11 +344,21 @@ public class GameStateManager {
 
     // Publish the question state with the current question index and total questions
     private void publishQuestionState() {
-        eventBus.publish("mqtt.game.state", new JsonObject()
-                .put("state", "QUESTION")
-                .put("sessionId", 0)
-                .put("questionIndex", currentQuestionIndex)
-                .put("totalQuestions", 0));
+        // Fetch the question data for the current question index to include it in the MQTT message
+        gameService.fetchQuestionByIndex(currentQuestionIndex, result -> {
+            if (result.failed()) {
+                logger.error("Frage konnte nicht per MQTT veroeffentlicht werden.", result.cause());
+                return;
+            }
+
+            JsonObject question = result.result();
+            eventBus.publish("mqtt.game.state", new JsonObject()
+                    .put("state", "QUESTION")
+                    .put("sessionId", question.getLong("sessionId", 0L))
+                    .put("questionIndex", question.getInteger("questionIndex", currentQuestionIndex))
+                    .put("totalQuestions", question.getInteger("totalQuestions", 0)));
+            eventBus.publish("mqtt.game.question", question);
+        });
     }
 
 }
