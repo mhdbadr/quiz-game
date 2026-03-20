@@ -108,7 +108,7 @@ function registerEvents() {
 
     if (ui.highscoresButton) {
         ui.highscoresButton.addEventListener("click", () => {
-            window.location.href = "../public/highscore.html";
+            window.location.href = "../pages/highscore.html";
         });
     }
 }
@@ -227,7 +227,7 @@ function redirectToGameView() {
         || boundControllerId.startsWith("web-");
 
     if (!isWebController) {
-        window.location.href = "../public/question.html";
+        window.location.href = "../pages/question.html";
         return;
     }
 
