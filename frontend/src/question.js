@@ -20,6 +20,10 @@ let questionTimer = null;
 let resultTimer = null;
 // Prevents multiple selections or repeated handling
 let isLocked = false;
+// Stores the server evaluation once the selected answer was submitted
+let submittedResult = null;
+// Tracks the in-flight submit request for the selected answer
+let answerSubmissionPromise = null;
 
 // DOM elements for easy access and manipulation
 const ui = {
@@ -43,7 +47,7 @@ initializePage().catch(showLoadError);
 async function initializePage() {
     showPlayerName();
     ui.backButton.addEventListener("click", () => {
-        window.location.href = "../public/lobby.html";
+        window.location.href = "../pages/lobby.html";
     });
 
     const question = await fetchJson(`${GAME_API_BASE}/current-question`);
@@ -69,6 +73,8 @@ function renderQuestion(question) {
     currentQuestion = question;
     selectedKey = null;
     selectedResponseTimeMs = null;
+    submittedResult = null;
+    answerSubmissionPromise = null;
     isLocked = false;
     questionStartMs = Date.now();
 
@@ -96,7 +102,7 @@ function renderQuestion(question) {
 }
 
 // The player may choose exactly one answer before the timer ends
-function selectAnswer(button, key) {
+async function selectAnswer(button, key) {
     if (isLocked) {
         return;
     }
@@ -113,6 +119,27 @@ function selectAnswer(button, key) {
 
     button.classList.add("selected");
     ui.statusLine.textContent = `Antwort ${escapeHtml(key)} ausgewaehlt. Warte auf die Auswertung.`;
+
+    answerSubmissionPromise = submitAnswer()
+        .then((result) => {
+            submittedResult = result;
+            return result;
+        })
+        .catch((error) => {
+            isLocked = false;
+            ui.answers.querySelectorAll(".answer-btn").forEach((item) => {
+                item.disabled = false;
+            });
+            button.classList.add("selected");
+            ui.statusLine.textContent = error.message || "Antwort konnte nicht gesendet werden.";
+            throw error;
+        });
+
+    try {
+        await answerSubmissionPromise;
+    } catch {
+        // Error state is already reflected in the UI above.
+    }
 }
 
 // Count down once per second
@@ -132,7 +159,9 @@ function startQuestionTimer(seconds) {
         isLocked = true;
 
         try {
-            const result = await submitAnswer();
+            const result = answerSubmissionPromise
+                ? await answerSubmissionPromise
+                : await submitAnswer();
             renderResult(result);
         } catch (error) {
             ui.statusLine.textContent = error.message || "Antwort konnte nicht bewertet werden.";
@@ -211,7 +240,7 @@ async function finishGame() {
         });
         writeStorage("game.lastSessionId", String(result.sessionId || currentQuestion?.sessionId || ""));
         ui.statusLine.textContent = result.message || "Spiel beendet.";
-        window.location.href = "../public/results.html";
+        window.location.href = "../pages/results.html";
     } catch (error) {
         ui.statusLine.textContent = error.message || "Spiel konnte nicht beendet werden.";
     }
