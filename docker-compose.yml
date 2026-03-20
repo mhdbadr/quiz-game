@@ -103,7 +103,7 @@ services:
       DB_NAME: ${DB_NAME}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
-      MQTT_BROKER_URL: ${MQTT_BROKER_URL_BACKEND}
+      MQTT_BROKER_URL: ${MQTT_BROKER_URL}
       MQTT_BROKER_PORT: ${MQTT_BROKER_PORT_TCP}
       MQTT_USERNAME: ${MQTT_USERNAME}
       MQTT_PASSWORD: ${MQTT_PASSWORD}
@@ -141,7 +141,7 @@ services:
       - "80:80"    # HTTP
       - "443:443"  # HTTPS (konfiguriere SSL entsprechend)
     environment:
-      MQTT_BROKER_URL:      ${MQTT_BROKER_URL_BROWSER}
+      MQTT_BROKER_URL:      ${MQTT_BROKER_URL}
       MQTT_BROKER_PORT:     ${MQTT_BROKER_PORT_WS}
       MQTT_USERNAME:        ${MQTT_USERNAME}
       MQTT_PASSWORD:        ${MQTT_PASSWORD}
@@ -167,14 +167,11 @@ services:
       - "81:81"    # HTTP
       - "444:443"  # HTTPS (konfiguriere SSL entsprechend)
     environment:
-      MQTT_BROKER_URL:      ${MQTT_BROKER_URL_BROWSER}
+      MQTT_BROKER_URL:      ${MQTT_BROKER_URL}
       MQTT_BROKER_PORT:     ${MQTT_BROKER_PORT_WS}
       MQTT_USERNAME:        ${MQTT_USERNAME}
       MQTT_PASSWORD:        ${MQTT_PASSWORD}
       MQTT_MESSAGE_PREFIX:  ${MQTT_MESSAGE_PREFIX}
-    depends_on:
-      java-backend:
-        condition: service_started
     restart: unless-stopped
 
 ##################################################################################
