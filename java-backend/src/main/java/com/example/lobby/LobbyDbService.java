@@ -27,6 +27,7 @@ import static com.example.lobby.LobbySql.FIND_USER_BY_IDP_SQL;
 import static com.example.lobby.LobbySql.FIND_USER_SQL;
 import static com.example.lobby.LobbySql.FIND_USER_WITH_IDP_BY_USERNAME_SQL;
 import static com.example.lobby.LobbySql.JOIN_LOBBY_SQL;
+import static com.example.lobby.LobbySql.LEAVE_ACTIVE_SESSIONS_SQL;
 import static com.example.lobby.LobbySql.LINK_USER_TO_IDP_SQL;
 import static com.example.lobby.LobbySql.LOAD_CATEGORIES_SQL;
 import static com.example.lobby.LobbySql.LOAD_CONFIG_SQL;
@@ -215,6 +216,43 @@ public class LobbyDbService {
                             .put("userId", userId)
                             .put("username", username)));
                     });
+                });
+            });
+        });
+    }
+
+    // Remove an authenticated player from all active sessions.
+    public void leavePlayerByIdpUser(String idpUserId, Handler<AsyncResult<Void>> handler) {
+        if (idpUserId == null || idpUserId.isBlank()) {
+            handler.handle(Future.failedFuture("idpUserId is required."));
+            return;
+        }
+
+        ensureIdpBridgeSchema(schema -> {
+            if (schema.failed()) {
+                handler.handle(Future.failedFuture(schema.cause()));
+                return;
+            }
+
+            findUserIdByIdpUserId(idpUserId.trim(), user -> {
+                if (user.failed()) {
+                    handler.handle(Future.failedFuture(user.cause()));
+                    return;
+                }
+
+                Long userId = user.result();
+                if (userId == null) {
+                    handler.handle(Future.succeededFuture());
+                    return;
+                }
+
+                db.preparedQuery(LEAVE_ACTIVE_SESSIONS_SQL).execute(Tuple.of(userId), left -> {
+                    if (left.failed()) {
+                        handler.handle(Future.failedFuture(left.cause()));
+                        return;
+                    }
+
+                    handler.handle(Future.succeededFuture());
                 });
             });
         });
