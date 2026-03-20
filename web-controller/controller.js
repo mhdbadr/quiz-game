@@ -379,7 +379,7 @@ function renderAnswerOptions(answers) {
         const answerText = button.querySelector(".answer-text");
 
         button.disabled = false;
-        button.classList.remove("selected", "correct", "wrong", "timeout");
+        button.classList.remove("is-selected", "is-correct", "is-wrong", "is-timeout");
         if (answerText) {
             answerText.textContent = answersByKey.get(optionKey) || `Option ${optionKey}`;
         }
@@ -394,22 +394,22 @@ function renderAnswerFeedback(payload) {
 
     for (const button of ui.answerButtons) {
         const optionKey = String(button.dataset.option || "").toUpperCase();
-        button.classList.remove("selected", "wrong", "correct", "timeout");
+        button.classList.remove("is-selected", "is-wrong", "is-correct", "is-timeout");
 
         if (optionKey === correctOption) {
-            button.classList.add("correct");
+            button.classList.add("is-correct");
             continue;
         }
 
         if (optionKey === selectedOption && !wasCorrect) {
-            button.classList.add("wrong");
+            button.classList.add("is-wrong");
         }
     }
 
     if (wasCorrect) {
-        setStatus(`Correct. +${formatScore(payload.points || 0)} points`);
+        setStatus(`Correct. +${formatScore(payload.points || 0)} points`, "correct");
     } else if (selectedOption) {
-        setStatus(`Wrong. Correct answer: ${correctOption}`);
+        setStatus(`Wrong. Correct answer: ${correctOption}`, "wrong");
     } else {
         setStatus("Time is over.");
     }
@@ -436,7 +436,7 @@ function applyPendingResult() {
 // Mark the answer buttons with a timeout class.
 function markTimeoutFeedback() {
     for (const button of ui.answerButtons) {
-        button.classList.add("timeout");
+        button.classList.add("is-timeout");
     }
     setStatus("Time is over.");
 }
@@ -445,7 +445,7 @@ function markTimeoutFeedback() {
 function markSelectedAnswer(selectedOption) {
     for (const button of ui.answerButtons) {
         const optionKey = String(button.dataset.option || "").toUpperCase();
-        button.classList.toggle("selected", optionKey === selectedOption);
+        button.classList.toggle("is-selected", optionKey === selectedOption);
     }
 }
 
@@ -499,7 +499,7 @@ function loadQueuedQuestionIfNeeded() {
 function resetQuestionButtons() {
     for (const button of ui.answerButtons) {
         button.disabled = true;
-        button.classList.remove("selected", "correct", "wrong", "timeout");
+        button.classList.remove("is-selected", "is-correct", "is-wrong", "is-timeout");
     }
 }
 
@@ -527,7 +527,15 @@ function setWaitingState(message) {
 }
 
 // Set the status message displayed to the player in the UI.
-function setStatus(message) { ui.statusText.textContent = message; }
+function setStatus(message, tone = "") {
+    ui.statusText.textContent = message;
+    ui.statusText.classList.remove("is-correct", "is-wrong");
+    if (tone === "correct") {
+        ui.statusText.classList.add("is-correct");
+    } else if (tone === "wrong") {
+        ui.statusText.classList.add("is-wrong");
+    }
+}
 
 // Set the UI to an error state with a specific message, and disable interactions.
 function setErrorState(message) {

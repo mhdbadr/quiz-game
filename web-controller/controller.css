@@ -178,6 +178,10 @@ h1 {
     outline: 4px solid #d24d57;
 }
 
+.answer-button.is-timeout {
+    outline: 4px solid #d7e2f0;
+}
+
 .answer-a {
     background: linear-gradient(180deg, #effcf4 0%, #d8f6e4 100%);
 }
