@@ -1,6 +1,7 @@
 package de.thm.mni.ip.auth.api;
 
 import de.thm.mni.ip.auth.api.dto.LoginRequest;
+import de.thm.mni.ip.auth.api.dto.RfidLoginRequest;
 import de.thm.mni.ip.auth.api.dto.SetRfidRequest;
 import de.thm.mni.ip.auth.api.dto.TokenResponse;
 import de.thm.mni.ip.auth.service.AuthService;
@@ -66,6 +67,7 @@ public class AuthApi {
    */
   public void appendRouting(Router router, String apiBasePath) {
     router.post(apiBasePath + "/auth/token").handler(this::handleLogin);
+    router.post(apiBasePath + "/auth/rfid").handler(this::handleRfidLogin);
     router.get(apiBasePath + "/auth/me").handler(this::handleVerify);
     router.put(apiBasePath + "/auth/me/rfid").handler(this::handleSetRfid);
     router.delete(apiBasePath + "/auth/me/rfid").handler(this::handleClearRfid);
@@ -138,6 +140,40 @@ public class AuthApi {
       LOGGER.error("Invalid login request: {}", ex.getMessage());
       unauthorized(rc);
     }
+  }
+
+  private void handleRfidLogin(RoutingContext rc) {
+    RfidLoginRequest loginData;
+    try {
+      loginData = rc.body().asPojo(RfidLoginRequest.class);
+    } catch (Exception ex) {
+      badRequest(rc, "Invalid request body");
+      return;
+    }
+
+    if (loginData == null || loginData.rfidTag() == null) {
+      badRequest(rc, "rfidTag is required");
+      return;
+    }
+
+    authService.authenticateByRfid(loginData.rfidTag())
+      .map(tokenHandler::create)
+      .onSuccess(token -> {
+        rc.response()
+          .setStatusCode(200)
+          .putHeader("Content-Type", "application/json")
+          .end(Json.encode(new TokenResponse(
+            token,
+            TOKEN_TYPE_BEARER
+          )));
+      })
+      .onFailure(failure -> {
+        if (failure instanceof IllegalArgumentException) {
+          badRequest(rc, failure.getMessage());
+          return;
+        }
+        unauthorized(rc);
+      });
   }
 
   private void handleSetRfid(RoutingContext rc) {

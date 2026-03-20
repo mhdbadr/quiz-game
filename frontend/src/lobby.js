@@ -1,11 +1,10 @@
 import { API_BASE, qs, qsa, readStorage, writeStorage, clearStorageKey,
-getCheckboxValues, fetchJson, postJson, escapeHtml, } from "./util.js";
+getCheckboxValues, fetchJson, postJson, escapeHtml, parseJsonResponse } from "./util.js";
 
 // API base URL for lobby-related requests
 const LOBBY_API_BASE = `${API_BASE}/lobby`;
-// Polling intervals for refreshing the lobby state
-const LOBBY_POLL_INTERVAL_MS = 3000;
-const COUNTDOWN_POLL_INTERVAL_MS = 1000;
+const TOKEN_STORAGE_KEY = "idp_access_token";
+const authToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
 
 // state of the lobby page
 const state = {
@@ -16,9 +15,6 @@ const state = {
     selectedQuestionCount: 5,
     preserveLocalConfig: false,
     countdownWasActive: false,
-    countdownActive: false,
-    refreshInProgress: false,
-    refreshTimerId: null,
 };
 
 // references to the elements
@@ -43,6 +39,11 @@ initializeLobbyPage().catch((error) => {
 
 // initialize the lobby page
 async function initializeLobbyPage() {
+    if (!authToken) {
+        redirectToLogin();
+        return;
+    }
+
     ensurePlayerName();
     registerEvents();
 
@@ -50,7 +51,19 @@ async function initializeLobbyPage() {
     await joinLobby();
     await loadCategories();
     await refreshLobby();
-    scheduleNextRefresh(); // plan the next refresh after the initial load
+
+    // Refresh every second so the countdown can be displayed.
+    setInterval(async () => {
+        try {
+            await refreshLobby();
+        } catch (error) {
+            if (shouldRedirectToLogin(error)) {
+                redirectToLogin();
+                return;
+            }
+            setLobbyStatus(error.message || "Lobby konnte nicht aktualisiert werden.");
+        }
+    }, 1000);
 }
 
 // Event listeners for the lobby page controls.
@@ -91,9 +104,7 @@ function registerEvents() {
     });
 
     ui.logoutButton.addEventListener("click", () => {
-        clearStorageKey("lobby.playerId");
-        clearStorageKey("lobby.playerName");
-        window.location.reload();
+        void logoutAndReleaseController();
     });
 
     if (ui.highscoresButton) {
@@ -125,48 +136,40 @@ function onConfigInputChange(event) {
 
 // add the player to the lobby via the database API
 async function joinLobby() {
-    const response = await postJson(`${LOBBY_API_BASE}/join`, {
-        name: state.player.name,
+    const response = await fetch(`${LOBBY_API_BASE}/join/me`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({}),
     });
+    const payload = await parseJsonResponse(response);
 
     // if the response doesn't contain a user ID, something went wrong
-    if (!response.userId) {
+    if (!payload.userId || !payload.username) {
         throw new Error("Join fehlgeschlagen.");
     }
 
-    state.player.id = String(response.userId);
+    state.player.id = String(payload.userId);
+    state.player.name = String(payload.username);
     persistPlayer();
     renderCurrentPlayerLabel();
 }
 
 // Refresh the lobby state from the API and update the UI
 async function refreshLobby() {
-    // prevent the lobby from being refreshed multiple times in parallel
-    if (state.refreshInProgress) return;
-
-    // set the flag to indicate that a refresh is in progress
-    state.refreshInProgress = true;
-
-    try {
-    // Fetch the current lobby state from the API and update the UI accordingly
     const lobby = await fetchJson(`${LOBBY_API_BASE}/state`);
     if (lobby.config && !state.preserveLocalConfig) {
         applyConfigToForm(lobby.config);
     }
     renderPlayers(lobby.players || []);
     updateLobbyStatus(lobby);
-    } finally {
-        // reset the flag and schedule the next refresh regardless of success or failure
-        state.refreshInProgress = false;
-        scheduleNextRefresh();
-    }
 }
 
 // Show the countdown in the lobby and switch to the game page after the start.
 function updateLobbyStatus(lobby) {
-    // Update the countdown active state based on the lobby data
-    state.countdownActive = Boolean(lobby.countdownActive);
-
     if (lobby.countdownActive) {
         state.countdownWasActive = true;
         setLobbyStatus(`Spiel startet in ${Number(lobby.countdownSeconds || 0)}...`);
@@ -182,26 +185,6 @@ function updateLobbyStatus(lobby) {
     if (lobby.state === "COUNTDOWN") {
         window.location.href = "../public/question.html";
     }
-}
-
-// Schedule the next lobby refresh based on whether the countdown is active or not.
-function scheduleNextRefresh() {
-    // Clear any existing timer to avoid multiple timers running simultaneously
-    if (state.refreshTimerId) {
-        clearTimeout(state.refreshTimerId);
-    }
-
-
-    const nextDelay = state.countdownActive ? COUNTDOWN_POLL_INTERVAL_MS : LOBBY_POLL_INTERVAL_MS;
-    // Schedule the next refresh after the appropriate delay
-    state.refreshTimerId = window.setTimeout(async () => {
-        try {
-            await refreshLobby();
-        } catch (error) {
-            setLobbyStatus(error.message || "Lobby konnte nicht aktualisiert werden.");
-            scheduleNextRefresh();
-        }
-    }, nextDelay);
 }
 
 // Load categories from the API and render them as checkboxes.
@@ -311,18 +294,68 @@ function applyConfigToForm(config) {
     });
 }
 
-// ensure the player has a name, either from storage or by asking the user
+// Show a temporary player label until the authenticated join returns username.
 function ensurePlayerName() {
     if (state.player.name) {
         renderCurrentPlayerLabel();
         return;
     }
 
-    // otherwise, ask the user for a name
-    const userInput = window.prompt("Dein Spielername:", "Spieler");
-    state.player.name = (userInput || "Spieler").trim();
-    writeStorage("lobby.playerName", state.player.name);
+    state.player.name = "-";
     renderCurrentPlayerLabel();
+}
+
+function shouldRedirectToLogin(error) {
+    const message = String(error?.message || "").toLowerCase();
+    return message.includes("unauthorized") || message.includes("401") || message.includes("403");
+}
+
+function redirectToLogin() {
+    window.location.href = "../pages/login.html";
+}
+
+async function releaseControllerBeforeLogout() {
+    if (!authToken) {
+        return;
+    }
+
+    const response = await fetch(`${API_BASE}/players/bind/me`, {
+        method: "DELETE",
+        headers: {
+            Authorization: `Bearer ${authToken}`,
+            Accept: "application/json",
+        },
+    });
+
+    if (response.status === 204) {
+        return;
+    }
+
+    let message = "Controller konnte beim Logout nicht freigegeben werden.";
+    try {
+        const payload = await parseJsonResponse(response);
+        if (payload?.message) {
+            message = payload.message;
+        }
+    } catch {
+        // keep fallback message
+    }
+
+    throw new Error(message);
+}
+
+async function logoutAndReleaseController() {
+    ui.logoutButton.disabled = true;
+    try {
+        await releaseControllerBeforeLogout();
+        clearStorageKey("lobby.playerId");
+        clearStorageKey("lobby.playerName");
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        redirectToLogin();
+    } catch (error) {
+        setLobbyStatus(error.message || "Logout fehlgeschlagen.");
+        ui.logoutButton.disabled = false;
+    }
 }
 
 // save the current player's ID and name to local storage

@@ -22,6 +22,8 @@ public class LobbyController implements HttpController {
         router.get("/api/lobby/state").handler(dbHandler::handleStateFromDb);
         //  get lobby players
         router.get("/api/lobby/players").handler(dbHandler::handleStateFromDb);
+        // join via authenticated token user (IdP bridge)
+        router.post("/api/lobby/join/me").handler(dbHandler::handleJoinAuthorizedInDb);
         // join player to lobby and toggle ready status
         router.post("/api/lobby/join").handler(dbHandler::handleJoinPlayerInDb);
         // toggle ready status

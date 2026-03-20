@@ -21,13 +21,17 @@ import static com.example.lobby.LobbySql.DELETE_CATEGORIES_SQL;
 import static com.example.lobby.LobbySql.DELETE_SESSION_QUESTIONS_SQL;
 import static com.example.lobby.LobbySql.FIND_ACTIVE_GAME_SQL;
 import static com.example.lobby.LobbySql.FIND_LOBBY_SQL;
+import static com.example.lobby.LobbySql.FIND_USER_BY_IDP_SQL;
 import static com.example.lobby.LobbySql.FIND_USER_SQL;
+import static com.example.lobby.LobbySql.FIND_USER_WITH_IDP_BY_USERNAME_SQL;
 import static com.example.lobby.LobbySql.JOIN_LOBBY_SQL;
+import static com.example.lobby.LobbySql.LINK_USER_TO_IDP_SQL;
 import static com.example.lobby.LobbySql.LOAD_CATEGORIES_SQL;
 import static com.example.lobby.LobbySql.LOAD_CONFIG_SQL;
 import static com.example.lobby.LobbySql.LOAD_PLAYERS_SQL;
 import static com.example.lobby.LobbySql.MATCHING_QUESTIONS_SQL;
 import static com.example.lobby.LobbySql.NOT_READY_SQL;
+import static com.example.lobby.LobbySql.CREATE_USER_FROM_IDP_SQL;
 import static com.example.lobby.LobbySql.SAVE_CONFIG_SQL;
 import static com.example.lobby.LobbySql.SAVE_SESSION_QUESTIONS_SQL;
 import static com.example.lobby.LobbySql.START_GAME_SQL;
@@ -47,6 +51,7 @@ public class LobbyDbService {
     private static final int COUNTDOWN_SECONDS = 3;
 
     private final JDBCPool db;
+    private volatile boolean idpBridgeSchemaChecked;
 
     // True while the 3 second countdown is running.
     private boolean countdownActive;
@@ -162,6 +167,50 @@ public class LobbyDbService {
                             .put("message", "Spieler in Lobby registriert.")
                             .put("sessionId", lobbyId)
                             .put("userId", userId)));
+                });
+            });
+        });
+    }
+
+    // Join using an authenticated IdP account and bridge it to the local game user table.
+    public void joinPlayerByIdpUser(String idpUserId, String username, Handler<AsyncResult<JsonObject>> handler) {
+        if (idpUserId == null || idpUserId.isBlank() || username == null || username.isBlank()) {
+            handler.handle(Future.failedFuture("Token-Benutzerdaten sind unvollstaendig."));
+            return;
+        }
+
+        ensureIdpBridgeSchema(schema -> {
+            if (schema.failed()) {
+                handler.handle(Future.failedFuture(schema.cause()));
+                return;
+            }
+
+            getOrCreateUserIdFromIdp(idpUserId.trim(), username.trim(), user -> {
+                if (user.failed()) {
+                    handler.handle(Future.failedFuture(user.cause()));
+                    return;
+                }
+
+                getLobbyId(lobby -> {
+                    if (lobby.failed()) {
+                        handler.handle(Future.failedFuture(lobby.cause()));
+                        return;
+                    }
+
+                    Long userId = user.result();
+                    Long lobbyId = lobby.result();
+                    db.preparedQuery(JOIN_LOBBY_SQL).execute(Tuple.of(lobbyId, userId), join -> {
+                        if (join.failed()) {
+                            handler.handle(Future.failedFuture(join.cause()));
+                            return;
+                        }
+
+                        handler.handle(Future.succeededFuture(new JsonObject()
+                            .put("message", "Spieler in Lobby registriert.")
+                            .put("sessionId", lobbyId)
+                            .put("userId", userId)
+                            .put("username", username)));
+                    });
                 });
             });
         });
@@ -686,5 +735,127 @@ public class LobbyDbService {
                 findUserId(username, handler);
             });
         });
+    }
+
+    // Bridge the IdP user UUID to one local MariaDB user row.
+    private void getOrCreateUserIdFromIdp(String idpUserId, String username, Handler<AsyncResult<Long>> handler) {
+        findUserIdByIdpUserId(idpUserId, foundByIdp -> {
+            if (foundByIdp.failed()) {
+                handler.handle(Future.failedFuture(foundByIdp.cause()));
+                return;
+            }
+            if (foundByIdp.result() != null) {
+                handler.handle(Future.succeededFuture(foundByIdp.result()));
+                return;
+            }
+
+            findUserWithIdpByUsername(username, foundByUsername -> {
+                if (foundByUsername.failed()) {
+                    handler.handle(Future.failedFuture(foundByUsername.cause()));
+                    return;
+                }
+
+                JsonObject existing = foundByUsername.result();
+                if (existing == null) {
+                    db.preparedQuery(CREATE_USER_FROM_IDP_SQL).execute(Tuple.of(username, "", username, idpUserId), created -> {
+                        if (created.failed()) {
+                            handler.handle(Future.failedFuture(created.cause()));
+                            return;
+                        }
+                        findUserIdByIdpUserId(idpUserId, handler);
+                    });
+                    return;
+                }
+
+                Long userId = existing.getLong("id");
+                String existingIdpUserId = existing.getString("idpUserId");
+
+                if (existingIdpUserId == null || existingIdpUserId.isBlank()) {
+                    db.preparedQuery(LINK_USER_TO_IDP_SQL).execute(Tuple.of(idpUserId, userId), linked -> {
+                        if (linked.failed()) {
+                            handler.handle(Future.failedFuture(linked.cause()));
+                            return;
+                        }
+                        handler.handle(Future.succeededFuture(userId));
+                    });
+                    return;
+                }
+
+                if (idpUserId.equals(existingIdpUserId)) {
+                    handler.handle(Future.succeededFuture(userId));
+                    return;
+                }
+
+                handler.handle(Future.failedFuture("Benutzername ist bereits mit einem anderen Account verknuepft."));
+            });
+        });
+    }
+
+    private void findUserIdByIdpUserId(String idpUserId, Handler<AsyncResult<Long>> handler) {
+        db.preparedQuery(FIND_USER_BY_IDP_SQL).execute(Tuple.of(idpUserId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            Iterator<Row> rows = query.result().iterator();
+            if (!rows.hasNext()) {
+                handler.handle(Future.succeededFuture((Long) null));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(readLong(rows.next(), "id")));
+        });
+    }
+
+    private void findUserWithIdpByUsername(String username, Handler<AsyncResult<JsonObject>> handler) {
+        db.preparedQuery(FIND_USER_WITH_IDP_BY_USERNAME_SQL).execute(Tuple.of(username), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            Iterator<Row> rows = query.result().iterator();
+            if (!rows.hasNext()) {
+                handler.handle(Future.succeededFuture((JsonObject) null));
+                return;
+            }
+
+            Row row = rows.next();
+            handler.handle(Future.succeededFuture(new JsonObject()
+                .put("id", readLong(row, "id"))
+                .put("idpUserId", row.getString("idp_user_id"))));
+        });
+    }
+
+    private void ensureIdpBridgeSchema(Handler<AsyncResult<Void>> handler) {
+        if (idpBridgeSchemaChecked) {
+            handler.handle(Future.succeededFuture());
+            return;
+        }
+
+        db.query("ALTER TABLE users ADD COLUMN idp_user_id CHAR(36) NULL").execute(addColumn -> {
+            if (addColumn.failed() && !isIgnorableSchemaError(addColumn.cause(), "duplicate column")) {
+                handler.handle(Future.failedFuture(addColumn.cause()));
+                return;
+            }
+
+            db.query("ALTER TABLE users ADD UNIQUE KEY uq_users_idp_user_id (idp_user_id)").execute(addIndex -> {
+                if (addIndex.failed() && !isIgnorableSchemaError(addIndex.cause(), "duplicate key name")) {
+                    handler.handle(Future.failedFuture(addIndex.cause()));
+                    return;
+                }
+
+                idpBridgeSchemaChecked = true;
+                handler.handle(Future.succeededFuture());
+            });
+        });
+    }
+
+    private boolean isIgnorableSchemaError(Throwable cause, String pattern) {
+        if (cause == null || cause.getMessage() == null) {
+            return false;
+        }
+        return cause.getMessage().toLowerCase().contains(pattern);
     }
 }

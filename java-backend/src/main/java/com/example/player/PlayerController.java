@@ -41,6 +41,7 @@ public class PlayerController implements HttpController {
         router.post("/api/controllers/register").handler(this::handleRegisterController);
         router.get("/api/controllers/available").handler(this::handleGetAvailableControllers);
         router.post("/api/players/bind").handler(this::handleBindController);
+        router.delete("/api/players/bind/me").handler(this::handleUnbindOwnController);
         router.delete("/api/players/bind/:userId").handler(this::handleUnbindController);
         router.get("/api/lobby/status").handler(this::handleLobbyStatus);
     }
@@ -52,25 +53,36 @@ public class PlayerController implements HttpController {
                 throw new PlayerService.BadRequestException("Request body is required");
             }
 
-            var controller = playerService.registerController(
+            playerService.registerController(
                 body.getString("controllerId"),
-                body.getString("controllerType")
+                body.getString("controllerType"),
+                result -> {
+                    if (result.failed()) {
+                        handleError(ctx, result.cause());
+                        return;
+                    }
+
+                    ctx.response()
+                        .setStatusCode(201)
+                        .putHeader("content-type", "application/json")
+                        .end(toControllerJson(result.result()).encode());
+                }
             );
 
-            ctx.response()
-                .setStatusCode(201)
-                .putHeader("content-type", "application/json")
-                .end(toControllerJson(controller).encode());
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             handleError(ctx, ex);
         }
     }
 
     private void handleGetAvailableControllers(RoutingContext ctx) {
-        try {
-            var controllers = playerService.getAvailableControllers();
+        playerService.getAvailableControllers(result -> {
+            if (result.failed()) {
+                handleError(ctx, result.cause());
+                return;
+            }
+
             var payload = new JsonArray();
-            for (var controller : controllers) {
+            for (var controller : result.result()) {
                 payload.add(toControllerJson(controller));
             }
 
@@ -78,9 +90,7 @@ public class PlayerController implements HttpController {
                 .setStatusCode(200)
                 .putHeader("content-type", "application/json")
                 .end(payload.encode());
-        } catch (RuntimeException ex) {
-            handleError(ctx, ex);
-        }
+        });
     }
 
     private void handleBindController(RoutingContext ctx) {
@@ -101,13 +111,18 @@ public class PlayerController implements HttpController {
             request.setControllerId(body.getString("controllerId"));
             request.setControllerType(body.getString("controllerType"));
 
-            var binding = playerService.bindController(request);
+            playerService.bindController(request, result -> {
+                if (result.failed()) {
+                    handleError(ctx, result.cause());
+                    return;
+                }
 
-            ctx.response()
-                .setStatusCode(200)
-                .putHeader("content-type", "application/json")
-                .end(toBindingJson(binding).encode());
-        } catch (RuntimeException ex) {
+                ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("content-type", "application/json")
+                    .end(toBindingJson(result.result()).encode());
+            });
+        } catch (Throwable ex) {
             handleError(ctx, ex);
         }
     }
@@ -130,21 +145,47 @@ public class PlayerController implements HttpController {
                 return;
             }
 
-            playerService.unbindController(authorizedUser.userId());
-
-            ctx.response()
-                .setStatusCode(204)
-                .end();
-        } catch (RuntimeException ex) {
+            unbindAuthorizedUser(ctx, authorizedUser);
+        } catch (Throwable ex) {
             handleError(ctx, ex);
         }
     }
 
-    private void handleLobbyStatus(RoutingContext ctx) {
+    private void handleUnbindOwnController(RoutingContext ctx) {
         try {
-            var players = playerService.getLobbyPlayers();
+            var authorizedUser = resolveAuthorizedUser(ctx);
+            if (authorizedUser == null) {
+                return;
+            }
+
+            unbindAuthorizedUser(ctx, authorizedUser);
+        } catch (Throwable ex) {
+            handleError(ctx, ex);
+        }
+    }
+
+    private void unbindAuthorizedUser(RoutingContext ctx, AuthorizedUser authorizedUser) {
+        playerService.unbindController(authorizedUser.userId(), result -> {
+            if (result.failed()) {
+                handleError(ctx, result.cause());
+                return;
+            }
+
+            ctx.response()
+                .setStatusCode(204)
+                .end();
+        });
+    }
+
+    private void handleLobbyStatus(RoutingContext ctx) {
+        playerService.getLobbyPlayers(result -> {
+            if (result.failed()) {
+                handleError(ctx, result.cause());
+                return;
+            }
+
             var payload = new JsonArray();
-            for (var player : players) {
+            for (var player : result.result()) {
                 payload.add(toBindingJson(player));
             }
 
@@ -152,9 +193,7 @@ public class PlayerController implements HttpController {
                 .setStatusCode(200)
                 .putHeader("content-type", "application/json")
                 .end(new JsonObject().put("players", payload).encode());
-        } catch (RuntimeException ex) {
-            handleError(ctx, ex);
-        }
+        });
     }
 
     private String resolveIdpAuthMeUrl() {
@@ -267,24 +306,34 @@ public class PlayerController implements HttpController {
             .put("joinedAt", binding.getJoinedAt().toString());
     }
 
-    private void handleError(RoutingContext ctx, RuntimeException ex) {
+    private void handleError(RoutingContext ctx, Throwable ex) {
+        if (ctx.response().ended()) {
+            return;
+        }
+
         int statusCode;
+        String message;
         if (ex instanceof PlayerService.BadRequestException) {
             statusCode = 400;
+            message = ex.getMessage();
         } else if (ex instanceof PlayerService.NotFoundException) {
             statusCode = 404;
+            message = ex.getMessage();
         } else if (ex instanceof PlayerService.ConflictException) {
             statusCode = 409;
+            message = ex.getMessage();
         } else if (ex instanceof PlayerService.CapacityExceededException) {
             statusCode = 429;
+            message = ex.getMessage();
         } else {
             statusCode = 500;
+            message = "Internal server error";
             logger.error("Player controller failed", ex);
         }
 
         ctx.response()
             .setStatusCode(statusCode)
             .putHeader("content-type", "application/json")
-            .end(new JsonObject().put("message", ex.getMessage()).encode());
+            .end(new JsonObject().put("message", message).encode());
     }
 }

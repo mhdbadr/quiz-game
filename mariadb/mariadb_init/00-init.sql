@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS objects (
 
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  idp_user_id CHAR(36) NULL,
   username VARCHAR(64) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   display_name VARCHAR(80) NULL,
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
+  UNIQUE KEY uq_users_idp_user_id (idp_user_id),
   UNIQUE KEY uq_users_username (username),
   UNIQUE KEY uq_users_rfid_uid (rfid_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

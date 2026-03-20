@@ -18,6 +18,7 @@ class AuthServiceTest {
 
   private AuthService authService;
   private UUID existingUserId;
+  private UUID rfidUserId;
 
   @BeforeEach
   void setUp() {
@@ -28,6 +29,13 @@ class AuthServiceTest {
       "alice",
       PasswordEncoder.encode("Secret123!"),
       null
+    ));
+    rfidUserId = UUID.randomUUID();
+    userDB.create(new User(
+      rfidUserId,
+      "bob",
+      PasswordEncoder.encode("Secret456!"),
+      "04 9C 64 D2"
     ));
     authService = new AuthService(userDB);
   }
@@ -54,5 +62,37 @@ class AuthServiceTest {
 
     assertTrue(result.failed());
     assertInstanceOf(NoSuchElementException.class, result.cause());
+  }
+
+  @Test
+  void authenticateByRfidWithCanonicalFormat() {
+    var result = authService.authenticateByRfid("04 9C 64 D2");
+
+    assertTrue(result.succeeded());
+    assertEquals(rfidUserId, result.result().getId());
+  }
+
+  @Test
+  void authenticateByRfidNormalizesInput() {
+    var result = authService.authenticateByRfid("04:9c-64 d2");
+
+    assertTrue(result.succeeded());
+    assertEquals(rfidUserId, result.result().getId());
+  }
+
+  @Test
+  void authenticateByRfidFailsForUnknownTag() {
+    var result = authService.authenticateByRfid("AA BB CC DD");
+
+    assertTrue(result.failed());
+    assertInstanceOf(NoSuchElementException.class, result.cause());
+  }
+
+  @Test
+  void authenticateByRfidFailsForInvalidFormat() {
+    var result = authService.authenticateByRfid("04 9C 64 D");
+
+    assertTrue(result.failed());
+    assertInstanceOf(IllegalArgumentException.class, result.cause());
   }
 }

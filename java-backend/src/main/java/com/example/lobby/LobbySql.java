@@ -37,43 +37,43 @@ public final class LobbySql {
             ORDER BY c.id ASC
             """;
 
-    // This query builds the full player list for the lobby screen.
+    // This query builds the player list for the lobby screen.
     // Important:
-    // - all users stay visible
-    // - "ready" is only true for players inside the current lobby
-    // - players with an OFFLINE controller are marked as disconnected
+    // - only players joined to the current lobby are shown
+    // - players without a currently assigned controller are marked as disconnected
     // - the best highscore is shown as the score column
     public static final String LOAD_PLAYERS_SQL = """
-            SELECT u.id AS user_id,
+            SELECT gsp.user_id AS user_id,
                    COALESCE(u.display_name, u.username) AS username,
                    CASE
-                       WHEN gsp.user_id IS NOT NULL
-                            AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
+                       WHEN ctrl.status IS NOT NULL AND ctrl.status <> 'OFFLINE'
                        THEN gsp.is_ready
                        ELSE 0
                    END AS is_ready,
                    ctrl.controller_id AS controller_id,
                    CASE
-                       WHEN ctrl.status = 'OFFLINE' THEN 1
+                       WHEN ctrl.status IS NULL OR ctrl.status = 'OFFLINE' THEN 1
                        ELSE 0
                    END AS disconnected,
                    COALESCE(score.best_points, 0) AS score
-            FROM users u
-            LEFT JOIN game_session_players gsp
-                ON gsp.user_id = u.id
-               AND gsp.game_session_id = ?
-            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
+            FROM game_session_players gsp
+            JOIN users u ON u.id = gsp.user_id
+            LEFT JOIN controllers ctrl
+                ON ctrl.id = (
+                    SELECT c2.id
+                    FROM controllers c2
+                    WHERE c2.assigned_user_id = u.id
+                    ORDER BY c2.updated_at DESC, c2.id DESC
+                    LIMIT 1
+                )
             LEFT JOIN (
                 SELECT user_id, MAX(total_points) AS best_points
                 FROM highscores
                 GROUP BY user_id
             ) score ON score.user_id = u.id
+            WHERE gsp.game_session_id = ?
             ORDER BY
-                CASE
-                    WHEN gsp.user_id IS NOT NULL
-                         AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE') THEN 0
-                    ELSE 1
-                END,
+                CASE WHEN ctrl.status IS NULL OR ctrl.status = 'OFFLINE' THEN 1 ELSE 0 END,
                 username ASC
             """;
 
@@ -84,9 +84,34 @@ public final class LobbySql {
             LIMIT 1
             """;
 
+    public static final String FIND_USER_BY_IDP_SQL = """
+            SELECT id
+            FROM users
+            WHERE idp_user_id = ?
+            LIMIT 1
+            """;
+
+    public static final String FIND_USER_WITH_IDP_BY_USERNAME_SQL = """
+            SELECT id, idp_user_id
+            FROM users
+            WHERE username = ?
+            LIMIT 1
+            """;
+
+    public static final String LINK_USER_TO_IDP_SQL = """
+            UPDATE users
+            SET idp_user_id = ?
+            WHERE id = ?
+            """;
+
     public static final String CREATE_USER_SQL = """
             INSERT INTO users (username, password_hash, display_name)
             VALUES (?, ?, ?)
+            """;
+
+    public static final String CREATE_USER_FROM_IDP_SQL = """
+            INSERT INTO users (username, password_hash, display_name, idp_user_id)
+            VALUES (?, ?, ?, ?)
             """;
 
     public static final String JOIN_LOBBY_SQL = """
@@ -119,17 +144,25 @@ public final class LobbySql {
             """;
 
     // A player blocks the game start when:
-    // - the player is not disconnected
+    // - the player is part of the current lobby
+    // - and the player is not disconnected
     // - and the player is not ready yet
     public static final String NOT_READY_SQL = """
             SELECT COUNT(*) AS count_value
-            FROM users u
-            LEFT JOIN game_session_players gsp
-                ON gsp.user_id = u.id
-               AND gsp.game_session_id = ?
-            LEFT JOIN controllers ctrl ON ctrl.id = gsp.controller_id
-            WHERE (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
-              AND (gsp.user_id IS NULL OR gsp.is_ready = 0)
+            FROM game_session_players gsp
+            LEFT JOIN users u ON u.id = gsp.user_id
+            LEFT JOIN controllers ctrl
+                ON ctrl.id = (
+                    SELECT c2.id
+                    FROM controllers c2
+                    WHERE c2.assigned_user_id = u.id
+                    ORDER BY c2.updated_at DESC, c2.id DESC
+                    LIMIT 1
+                )
+            WHERE gsp.game_session_id = ?
+              AND gsp.is_ready = 0
+              AND ctrl.status IS NOT NULL
+              AND ctrl.status <> 'OFFLINE'
             """;
 
     // Counts how many questions match the current lobby config

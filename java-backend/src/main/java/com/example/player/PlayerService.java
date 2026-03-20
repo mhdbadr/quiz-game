@@ -5,8 +5,10 @@ import com.example.player.model.ConnectionStatus;
 import com.example.player.model.ControllerInfo;
 import com.example.player.model.ControllerType;
 import com.example.player.model.PlayerBinding;
+import io.vertx.core.AsyncResult;
+import io.vertx.core.Future;
+import io.vertx.core.Handler;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,135 +19,149 @@ public class PlayerService {
     private final PlayerRepository playerRepository;
 
     public PlayerService() {
-        // Use the singleton instance of PlayerRepository for the service
-        this(PlayerRepository.getInstance());
+        this(new PlayerRepository());
     }
 
     public PlayerService(PlayerRepository playerRepository) {
         this.playerRepository = playerRepository;
     }
 
-    public ControllerInfo registerController(String controllerId, String controllerTypeRaw) {
-        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
-        var controllerType = ControllerType.from(controllerTypeRaw);
+    public void registerController(String controllerId, String controllerTypeRaw,
+                                   Handler<AsyncResult<ControllerInfo>> handler) {
+        final String normalizedControllerId;
+        final ControllerType controllerType;
+        try {
+            normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+            controllerType = ControllerType.from(controllerTypeRaw);
+        } catch (IllegalArgumentException ex) {
+            handler.handle(Future.failedFuture(new BadRequestException(ex.getMessage())));
+            return;
+        }
 
-        return playerRepository.upsertController(normalizedControllerId, controllerType);
+        playerRepository.upsertController(normalizedControllerId, controllerType, handler);
     }
 
-    public List<ControllerInfo> getAvailableControllers() {
-        return playerRepository.getAvailableControllers();
+    public void getAvailableControllers(Handler<AsyncResult<List<ControllerInfo>>> handler) {
+        playerRepository.getAvailableControllers(handler);
     }
 
-    // Get all controllers regardless of their availability, sorted by controllerId
-    public List<ControllerInfo> getAllControllers() {
-        return playerRepository.getAllControllers();
-    }
-
-    // mark controller as connected when it connects to the server
-    public void markControllerConnected(String controllerId) {
-        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
-        playerRepository.updateControllerStatus(normalizedControllerId, ConnectionStatus.CONNECTED);
-    }
-
-    // Update controller status to disconnected when it disconnects from the server
-    public void updatePlayerReady(String userId, boolean ready) {
-        var normalizedUserId = requireNonBlank(userId, "userId is required");
-        playerRepository.updatePlayerReady(normalizedUserId, ready);
-    }
-
-    public PlayerBinding bindController(BindControllerRequest request) {
+    public void bindController(BindControllerRequest request, Handler<AsyncResult<PlayerBinding>> handler) {
         if (request == null) {
-            throw new BadRequestException("Request body is required");
+            handler.handle(Future.failedFuture(new BadRequestException("Request body is required")));
+            return;
         }
 
-        var userId = requireNonBlank(request.getUserId(), "userId is required");
-        var username = requireNonBlank(request.getUsername(), "username is required");
-        var controllerId = requireNonBlank(request.getControllerId(), "controllerId is required");
-        var requestedType = ControllerType.from(request.getControllerType());
-
-        if (playerRepository.getBindingByUserId(userId).isPresent()) {
-            throw new ConflictException("User is already bound to a controller");
+        final String userId;
+        final String username;
+        final String controllerId;
+        final ControllerType requestedType;
+        try {
+            userId = requireNonBlank(request.getUserId(), "userId is required");
+            username = requireNonBlank(request.getUsername(), "username is required");
+            controllerId = requireNonBlank(request.getControllerId(), "controllerId is required");
+            requestedType = ControllerType.from(request.getControllerType());
+        } catch (IllegalArgumentException ex) {
+            handler.handle(Future.failedFuture(new BadRequestException(ex.getMessage())));
+            return;
         }
 
-        if (playerRepository.getBoundPlayerCount() >= MAX_ACTIVE_PLAYERS) {
-            throw new CapacityExceededException("Maximum number of active players reached");
-        }
-
-        var controller = playerRepository.getControllerById(controllerId)
-            .orElseThrow(() -> new NotFoundException("Controller not found"));
-
-        if (controller.getControllerType() != requestedType) {
-            throw new ConflictException("Controller type mismatch");
-        }
-
-        if (controller.getStatus() != ConnectionStatus.CONNECTED) {
-            throw new ConflictException("Controller is disconnected");
-        }
-
-        if (playerRepository.getBindingByControllerId(controllerId).isPresent()) {
-            throw new ConflictException("Controller is already bound");
-        }
-
-        request.setUserId(userId);
-        request.setUsername(username);
-        request.setControllerId(controllerId);
-        request.setControllerType(requestedType.name());
-
-        return playerRepository.bindController(request, controller);
-    }
-
-    public List<PlayerBinding> getLobbyPlayers() {
-        return playerRepository.getAllBindings();
-    }
-
-    // Return only players whose controllers are still connected.
-    public List<PlayerBinding> getActiveLobbyPlayers() {
-        // Filter the bindings to only include those whose controllers are still connected
-        var allPlayers = playerRepository.getAllBindings();
-        var activePlayers = new java.util.ArrayList<PlayerBinding>();
-
-        for (var player : allPlayers) {
-            if (player.isConnected()) {
-                activePlayers.add(player);
+        playerRepository.getBindingByUserId(userId, existingBindingByUser -> {
+            if (existingBindingByUser.failed()) {
+                handler.handle(Future.failedFuture(existingBindingByUser.cause()));
+                return;
             }
+            if (existingBindingByUser.result().isPresent()) {
+                handler.handle(Future.failedFuture(new ConflictException("User is already bound to a controller")));
+                return;
+            }
+
+            playerRepository.getBoundPlayerCount(boundCount -> {
+                if (boundCount.failed()) {
+                    handler.handle(Future.failedFuture(boundCount.cause()));
+                    return;
+                }
+
+                if (boundCount.result() >= MAX_ACTIVE_PLAYERS) {
+                    handler.handle(Future.failedFuture(new CapacityExceededException("Maximum number of active players reached")));
+                    return;
+                }
+
+                playerRepository.getControllerById(controllerId, controllerResult -> {
+                    if (controllerResult.failed()) {
+                        handler.handle(Future.failedFuture(controllerResult.cause()));
+                        return;
+                    }
+
+                    Optional<ControllerInfo> optionalController = controllerResult.result();
+                    if (optionalController.isEmpty()) {
+                        handler.handle(Future.failedFuture(new NotFoundException("Controller not found")));
+                        return;
+                    }
+
+                    ControllerInfo controller = optionalController.get();
+                    if (controller.getControllerType() != requestedType) {
+                        handler.handle(Future.failedFuture(new ConflictException("Controller type mismatch")));
+                        return;
+                    }
+
+                    if (controller.getStatus() != ConnectionStatus.CONNECTED) {
+                        handler.handle(Future.failedFuture(new ConflictException("Controller is disconnected")));
+                        return;
+                    }
+
+                    playerRepository.getBindingByControllerId(controllerId, existingBindingByController -> {
+                        if (existingBindingByController.failed()) {
+                            handler.handle(Future.failedFuture(existingBindingByController.cause()));
+                            return;
+                        }
+                        if (existingBindingByController.result().isPresent()) {
+                            handler.handle(Future.failedFuture(new ConflictException("Controller is already bound")));
+                            return;
+                        }
+
+                        request.setUserId(userId);
+                        request.setUsername(username);
+                        request.setControllerId(controllerId);
+                        request.setControllerType(requestedType.name());
+
+                        playerRepository.bindController(request, controller, bindResult -> {
+                            if (bindResult.failed()) {
+                                Throwable cause = bindResult.cause();
+                                if (cause instanceof IllegalStateException) {
+                                    handler.handle(Future.failedFuture(new ConflictException(cause.getMessage())));
+                                    return;
+                                }
+                                handler.handle(Future.failedFuture(cause));
+                                return;
+                            }
+
+                            handler.handle(Future.succeededFuture(bindResult.result()));
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    public void getLobbyPlayers(Handler<AsyncResult<List<PlayerBinding>>> handler) {
+        playerRepository.getAllBindings(handler);
+    }
+
+    public void unbindController(String userId, Handler<AsyncResult<Void>> handler) {
+        final String normalizedUserId;
+        try {
+            normalizedUserId = requireNonBlank(userId, "userId is required");
+        } catch (IllegalArgumentException ex) {
+            handler.handle(Future.failedFuture(new BadRequestException(ex.getMessage())));
+            return;
         }
 
-        return activePlayers;
-    }
-
-    // Get the player binding by userId, return empty if not found
-    public Optional<PlayerBinding> getBindingByControllerId(String controllerId) {
-        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
-        return playerRepository.getBindingByControllerId(normalizedControllerId);
-    }
-
-    // Disconnect controllers that have not answered for too long.
-    public List<ControllerInfo> disconnectControllersWithoutHeartbeat(long timeoutMs) {
-        if (timeoutMs <= 0) {
-            throw new BadRequestException("timeoutMs must be greater than zero");
-        }
-
-        return playerRepository.disconnectControllersWithoutHeartbeat(timeoutMs);
-    }
-
-    // Disconnect controllers that did not answer after the given ping timestamp.
-    public List<ControllerInfo> disconnectControllersWithoutPongSince(Instant pingSentAt) {
-        if (pingSentAt == null) {
-            throw new BadRequestException("pingSentAt is required");
-        }
-
-        // If the pingSentAt is in the future, it means the timestamp is invalid and we should not disconnect any controllers.
-        return playerRepository.disconnectControllersWithoutPongSince(pingSentAt);
-    }
-
-    public void unbindController(String userId) {
-        var normalizedUserId = requireNonBlank(userId, "userId is required");
-        playerRepository.unbindByUserId(normalizedUserId);
+        playerRepository.unbindByUserId(normalizedUserId, handler);
     }
 
     private String requireNonBlank(String value, String message) {
         if (value == null || value.isBlank()) {
-            throw new BadRequestException(message);
+            throw new IllegalArgumentException(message);
         }
         return value.trim();
     }
