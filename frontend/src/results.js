@@ -42,22 +42,22 @@ function registerEvents() {
     });
 
     ui.lobbyButton.addEventListener("click", () => {
-        window.location.href = "../public/lobby.html";
+        window.location.href = "../pages/lobby.html";
     });
 
     ui.backLobbyButton.addEventListener("click", () => {
-        window.location.href = "../public/lobby.html";
+        window.location.href = "../pages/lobby.html";
     });
 
     ui.highscoresButton.addEventListener("click", () => {
-        window.location.href = "../public/highscore.html";
+        window.location.href = "../pages/highscore.html";
     });
 
     ui.logoutButton.addEventListener("click", () => {
         clearStorageKey("lobby.playerId");
         clearStorageKey("lobby.playerName");
         clearStorageKey("game.lastSessionId");
-        window.location.href = "../public/lobby.html";
+        window.location.href = "../pages/lobby.html";
     });
 }
 
