@@ -1,173 +1,290 @@
-// Get controller id from query parameter 'id'
-const controllerIdElement = document.getElementById('controllerId');
-const params = new URLSearchParams(window.location.search);
-let controllerId = params.get('id');
-let mqttMessagePrefix = window.__ENV__.MQTT_MESSAGE_PREFIX || 'game/';
+import { escapeHtml, fetchJson, postJson, qs } from "./util.js";
 
+// set Game API base path and constants
+const GAME_API_BASE = "/api/game";
+const ANSWER_TIME_SECONDS = 30;
+const RESULT_TIME_MS = 1000;
+const QUESTION_RETRY_MS = 1000;
 
-// Generate controller id and append to URL if not given
-if (!controllerId) {
-    controllerId = 'web-' + Math.random().toString(36).substring(2, 8);
-    params.set('id', controllerId);
-    window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
-}
-controllerIdElement.innerText = controllerId;
+// Extract the player ID and name from the query parameters for this controller instance
+const urlParams = new URLSearchParams(window.location.search);
+const playerId = Number(urlParams.get("playerId") || "0");
 
-// Connect to Mosquitto server, subscribe and receive messages on topic 'game/#'
-// https://github.com/mqttjs/MQTT.js
-const client = mqtt.connect("ws://" + window.__ENV__.MQTT_BROKER_URL + ":" + window.__ENV__.MQTT_BROKER_PORT , {
-    username: window.__ENV__.MQTT_USERNAME,
-    password: window.__ENV__.MQTT_PASSWORD,
-});
+// Local state variables to track the current question, selection, timers, and score.
+let currentQuestion = null;
+let selectedKey = null;
+let questionStartMs = 0;
+let selectedResponseTimeMs = null;
+let questionTimer = null;
+let resultTimer = null;
+let waitingTimer = null;
+let isLocked = false;
+let totalScore = 0;
 
-client.on('connect', () => {
-    console.log('✅ Connected to MQTT broker');
-    client.subscribe(mqttMessagePrefix + 'game/#', err => {
-        if (err) console.error('❌ Subscribe Fehler:', err);
-    });
-});
-
-client.on('message', (topic, message) => {
-    const msg = message.toString();
-    console.log(`📥 Message received [${topic}]:`, msg);
-});
-
-function publishMessage(message) {
-    client.publish(mqttMessagePrefix + 'game/start', message);
-}
-
-function updateLCD(textLine1, textLine2, textLine3) {
-    document.querySelectorAll('.lcd-line')[0].textContent = textLine1;
-    document.querySelectorAll('.lcd-line')[1].textContent = textLine2;
-    document.querySelectorAll('.lcd-line')[2].textContent = textLine3;
-}
-
-updateLCD('Welcome', 'to the', 'Game');
-
-// Add click event listener to color buttons.
-document.querySelectorAll('.color-button').forEach(button => {
-    button.addEventListener('click', () => {
-        const color = button.getAttribute('data-color');
-        publishMessage(`ID:${controllerId} ${color} pressed!`);
-
-        // audio feedback
-        const tone = parseInt(button.getAttribute('data-tone'), 10);
-        playTone(tone);
-
-        // visual feedback
-        button.classList.add('active');
-        button.addEventListener('animationend', () => {
-            button.classList.remove('active');
-        }, {once: true});
-    });
-});
-
-// Add keymapping support for buttons
-const keyMap = {
-    q: "green",
-    w: "red",
-    a: "yellow",
-    s: "blue"
+// Cache references to all relevant UI elements for later updates.
+const ui = {
+    controllerId: qs("#controllerId"),
+    playerName: qs("#playerName"),
+    playerScore: qs("#playerScore"),
+    gameState: qs("#gameState"),
+    timer: qs("#timer"),
+    questionMeta: qs("#questionMeta"),
+    questionText: qs("#questionText"),
+    statusText: qs("#statusText"),
+    answerButtons: Array.from(document.querySelectorAll(".answer-button")),
 };
 
-document.addEventListener("keydown", (event) => {
-    const color = keyMap[event.key.toLowerCase()];
-    if (color) {
-        document.querySelector(`.color-button[data-color = "${color}"]`)?.click();
-    }
-});
+// Initialize the controller page and immediately wait for the first question.
+initializePage().catch(showLoadError);
 
-function playTone(frequency, duration = 300) {
-    const context = new (window.AudioContext || window.webkitAudioContext)();
-    const oscillator = context.createOscillator();
-    const gainNode = context.createGain();
 
-    oscillator.type = 'sine';
-    oscillator.frequency.value = frequency;
-    oscillator.connect(gainNode);
-    gainNode.connect(context.destination);
+async function initializePage() {
+    showHeaderData();
+    ui.gameState.textContent = "WAITING";
+    ui.timer.textContent = String(ANSWER_TIME_SECONDS);
 
-    oscillator.start();
-    setTimeout(() => {
-        oscillator.stop();
-        context.close();
-    }, duration);
+    await waitForQuestion();
 }
 
-async function playColorSequence(colors) {
-    for (const color of colors) {
-        const button = document.querySelector(`.color-button[data-color = "${color}"]`);
-        if (button) {
-            button.classList.add("active");
-            const tone = parseInt(button.getAttribute("data-tone"), 10);
-            playTone(tone);
-            await new Promise(resolve => setTimeout(resolve, 400));
-            button.classList.remove("active");
-            await new Promise(resolve => setTimeout(resolve, 100));
-        }
+// The header data is static for the whole session, so it can be set once at the beginning.
+function showHeaderData() {
+    // The web controller on port 81 cannot rely on port 80 localStorage,
+    // so the binding data is passed via query parameters.
+    const playerName = urlParams.get("playerName") || "Spieler";
+    const controllerId = urlParams.get("id") || "web-controller";
+
+    ui.playerName.textContent = playerName;
+    ui.controllerId.textContent = controllerId;
+    totalScore = 0;
+    ui.playerScore.textContent = formatPoints(totalScore);
+}
+
+async function waitForQuestion() {
+    // Keep polling until the game has actually produced the first active question.
+    clearAsyncState();
+    setWaitingState("Warte auf die erste Frage...");
+
+    try {
+        const question = await fetchJson(`${GAME_API_BASE}/current-question`);
+        renderQuestion(question);
+    } catch (_error) {
+        waitingTimer = window.setTimeout(waitForQuestion, QUESTION_RETRY_MS);
     }
 }
 
-// Todo: Demo maybe not for students remove code later!
-const demoButton = document.createElement("button");
-demoButton.textContent = "Start Singleplayer Demo";
-demoButton.id = 'demo-button';
-document.body.appendChild(demoButton);
-demoButton.addEventListener('click', startDemo);
-
-const demoGame = {
-    currentSequence: [],
-    expectedIndex: 0,
-    playtime: 0,
-    round: 0,
-    isRunning: false,
-    currentIntervalId: null
-};
-
-async function startDemo() {
-    demoButton.disabled = true;
-    demoGame.isRunning = true;
-    demoGame.currentSequence = [getRandomColor()];
-    demoGame.playtime = 0;
-    demoGame.round = 1;
-    demoGame.expectedIndex = 0;
-
-    await playColorSequence(demoGame.currentSequence);
-    demoGame.currentIntervalId = setInterval(() => updateLCD(`Demo ${demoGame.round}`, `Playtime: ${++demoGame.playtime}ms`), 1);
+function showLoadError(error) {
+    // in case the initial question load or any subsequent one fails,
+    // show an error and keep retrying until it succeeds or the game finishes.
+    setWaitingState(error.message || "Frage konnte nicht geladen werden.");
 }
 
-const colors = ["green", "red", "yellow", "blue"];
-
-function getRandomColor() {
-    return colors[Math.floor(Math.random() * colors.length)];
-}
-
-document.querySelectorAll('.color-button').forEach(button => {
-    button.addEventListener('click', async (event) => {
-        if (!demoGame.isRunning) return;
-
-        const color = event.target.getAttribute('data-color');
-        // Wrong color pressed? => End demo
-        if (color !== demoGame.currentSequence[demoGame.expectedIndex]) {
-            clearInterval(demoGame.currentIntervalId);
-            updateLCD(`Demo ${demoGame.round}`, `Playtime: ${demoGame.playtime}ms`, 'Ended');
-            demoButton.disabled = false;
-            demoGame.isRunning = false;
-        } else {
-            demoGame.expectedIndex++;
-            // End of sequence? => Start next sequence with one more color
-            if (demoGame.expectedIndex === demoGame.currentSequence.length) {
-                clearInterval(demoGame.currentIntervalId);
-                await new Promise(resolve => setTimeout(resolve, 1000));
-
-                demoGame.currentSequence.push(getRandomColor());
-                demoGame.expectedIndex = 0;
-                demoGame.round++;
-
-                updateLCD(`Demo ${demoGame.round}`, `Playtime: ${++demoGame.playtime}ms`)
-                await playColorSequence(demoGame.currentSequence);
-                demoGame.currentIntervalId = setInterval(() => updateLCD(`Demo ${demoGame.round}`, `Playtime: ${demoGame.playtime++}ms`), 1);
-            }
+function setWaitingState(message) {
+    // Reset the controller while no active question exists yet.
+    ui.gameState.textContent = "WAITING";
+    ui.timer.textContent = String(ANSWER_TIME_SECONDS);
+    ui.questionMeta.textContent = "No active question";
+    ui.questionText.textContent = "Warte auf Spielstart...";
+    setStatusMessage(message);
+    ui.answerButtons.forEach((button) => {
+        button.disabled = true;
+        button.classList.remove("is-selected", "is-correct", "is-wrong");
+        const text = button.querySelector(".answer-text");
+        if (text) {
+            text.textContent = `Option ${button.dataset.option || ""}`;
         }
     });
-});
+}
+
+function renderQuestion(question) {
+    // A new question always resets the local selection and timer state.
+    currentQuestion = question;
+    selectedKey = null;
+    selectedResponseTimeMs = null;
+    isLocked = false;
+    questionStartMs = Date.now();
+
+    clearAsyncState();
+
+    ui.gameState.textContent = "QUESTION";
+    ui.timer.textContent = String(Number(question.remainingSeconds || ANSWER_TIME_SECONDS));
+    ui.questionMeta.textContent = `Frage ${question.questionIndex}/${question.totalQuestions} | Kategorie: ${question.category} | Schwierigkeit: ${question.difficulty}`;
+    ui.questionText.textContent = question.questionText;
+    setStatusMessage("Waehle eine Antwort auf deinem Controller aus.");
+
+    ui.answerButtons.forEach((button, index) => {
+        const answer = question.answers[index];
+        const key = answer?.key || button.dataset.option || String.fromCharCode(65 + index);
+        const text = button.querySelector(".answer-text");
+
+        button.dataset.key = key;
+        button.disabled = false;
+        button.classList.remove("is-selected", "is-correct", "is-wrong");
+        if (text) {
+            text.textContent = answer?.text || `Option ${key}`;
+        }
+
+        button.onclick = () => selectAnswer(button, key);
+    });
+
+    startQuestionTimer(Number(question.remainingSeconds || ANSWER_TIME_SECONDS));
+}
+
+// Select an answer for the current question and submit it
+function selectAnswer(button, key) {
+    if (isLocked) return;
+
+    selectedKey = key;
+    // Store the click time now so scoring uses the actual reaction time,
+    // not the moment when the countdown reaches zero.
+    selectedResponseTimeMs = Math.min(Date.now() - questionStartMs, ANSWER_TIME_SECONDS * 1000);
+    isLocked = true;
+
+    ui.answerButtons.forEach((item) => {
+        item.disabled = true;
+        item.classList.remove("is-selected");
+    });
+
+    button.classList.add("is-selected");
+    setStatusMessage(`Antwort ${escapeHtml(key)} ausgewaehlt. Warte auf die Auswertung.`);
+}
+
+function startQuestionTimer(seconds) {
+    // The timer drives the end of the answering phase for the current question.
+    let remaining = seconds;
+    ui.timer.textContent = String(remaining);
+
+    questionTimer = window.setInterval(async () => {
+        remaining = Math.max(remaining - 1, 0);
+        ui.timer.textContent = String(remaining);
+
+        if (remaining > 0) {
+            return;
+        }
+
+        window.clearInterval(questionTimer);
+        questionTimer = null;
+        isLocked = true;
+
+        try {
+            const result = await submitAnswer();
+            renderResult(result);
+        } catch (error) {
+            setStatusMessage(error.message || "Antwort konnte nicht bewertet werden.");
+        }
+    }, 1000);
+}
+
+async function submitAnswer() {
+    // If the player did not click anything, submit the full timeout window.
+    const measuredResponseTimeMs = selectedResponseTimeMs == null
+        ? ANSWER_TIME_SECONDS * 1000
+        : selectedResponseTimeMs;
+
+    return postJson(`${GAME_API_BASE}/answer`, {
+        userId: playerId,
+        questionId: currentQuestion?.questionId,
+        selectedOption: selectedKey,
+        responseTimeMs: measuredResponseTimeMs,
+    });
+}
+
+function renderResult(result) {
+    // Mark the correct answer and, if applicable, the wrong selected one.
+    ui.answerButtons.forEach((button) => {
+        const key = button.dataset.key;
+        button.disabled = true;
+
+        if (key === result.correctOption) {
+            button.classList.add("is-correct");
+        } else if (result.selectedOption && key === result.selectedOption) {
+            button.classList.add("is-wrong");
+        }
+    });
+
+    if (result.correct) {
+        // Keep the visible score as the running total across the round.
+        totalScore += Number(result.points || 0);
+        ui.playerScore.textContent = formatPoints(totalScore);
+        setStatusMessage(`Richtig. +${result.points} Punkte.`, "correct");
+    } else if (result.selectedOption) {
+        setStatusMessage(`Falsch. Richtige Antwort: ${result.correctOption}.`, "wrong");
+    } else {
+        setStatusMessage(`Zeit abgelaufen. Richtige Antwort: ${result.correctOption}.`, "wrong");
+    }
+
+    if (isLastQuestion()) {
+        resultTimer = window.setTimeout(finishGame, RESULT_TIME_MS);
+        return;
+    }
+
+    // Show the result briefly before moving on to the next question.
+    resultTimer = window.setTimeout(loadNextQuestion, RESULT_TIME_MS);
+}
+
+async function loadNextQuestion() {
+    ui.gameState.textContent = "LOADING";
+    setStatusMessage("Naechste Frage wird geladen.");
+
+    try {
+        const nextQuestion = await postJson(`${GAME_API_BASE}/next-question`, {});
+        renderQuestion(nextQuestion);
+    } catch (error) {
+        const message = String(error?.message || "");
+        // Some sessions end with no next active question available anymore.
+        // In that case finish the round instead of leaving the controller stuck.
+        if (message.includes("Keine aktive Frage gefunden")) {
+            finishGame();
+            return;
+        }
+
+        setStatusMessage(message || "Naechste Frage konnte nicht geladen werden.");
+    }
+}
+
+// The game is over when the current question .
+function isLastQuestion() {
+    return Boolean(currentQuestion && currentQuestion.questionIndex >= currentQuestion.totalQuestions);
+}
+
+async function finishGame() {
+    // Finish the current round and redirect to the shared results page on port 80.
+    ui.gameState.textContent = "FINISHED";
+    setStatusMessage("Spiel wird beendet.");
+
+    try {
+        const result = await postJson(`${GAME_API_BASE}/finish`, {
+            sessionId: currentQuestion?.sessionId,
+        });
+        const sessionId = String(result.sessionId || currentQuestion?.sessionId || "");
+        window.location.href = `http://${window.location.hostname}/public/results.html?sessionId=${encodeURIComponent(sessionId)}`;
+    } catch (error) {
+        setStatusMessage(error.message || "Spiel konnte nicht beendet werden.");
+    }
+}
+
+// Clear all pending timers before entering a new controller state.
+function clearAsyncState() {
+    window.clearInterval(questionTimer);
+    window.clearTimeout(resultTimer);
+    window.clearTimeout(waitingTimer);
+    questionTimer = null;
+    resultTimer = null;
+    waitingTimer = null;
+}
+
+// Set a status message below the question
+function setStatusMessage(message, type = "") {
+    ui.statusText.textContent = message;
+    ui.statusText.classList.remove("is-correct", "is-wrong");
+
+    if (type === "correct") {
+        ui.statusText.classList.add("is-correct");
+    } else if (type === "wrong") {
+        ui.statusText.classList.add("is-wrong");
+    }
+}
+
+// Format points to always show two decimals
+function formatPoints(points) {
+    return Number(points || 0).toFixed(2);
+}
