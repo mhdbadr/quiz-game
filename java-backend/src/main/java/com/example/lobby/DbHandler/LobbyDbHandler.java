@@ -104,6 +104,24 @@ public class LobbyDbHandler {
         });
     }
 
+    // Remove the authenticated user from all active lobby/game sessions.
+    public void handleLeaveAuthorizedInDb(RoutingContext ctx) {
+        var authorizedUser = resolveAuthorizedUser(ctx);
+        if (authorizedUser == null) {
+            return;
+        }
+
+        dbService.leavePlayerByIdpUser(authorizedUser.idpUserId(), result -> {
+            if (result.failed()) {
+                logger.error("Autorisierter Leave fehlgeschlagen.", result.cause());
+                HttpResponseUtil.respondError(ctx, 500, "Spieler konnte aktive Sessions nicht verlassen.");
+                return;
+            }
+
+            HttpResponseUtil.respondJson(ctx, 200, new JsonObject().put("message", "Aktive Sessions verlassen."));
+        });
+    }
+
     // Handler method to toggle a player's ready status in the lobby
     public void handleToggleReadyInDb(RoutingContext ctx) {
         JsonObject body = HttpResponseUtil.parseBody(ctx, logger);
