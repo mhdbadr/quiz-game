@@ -41,6 +41,50 @@ services:
 
 ##################################################################################
 
+  idp-db:
+    container_name: idp-db
+    image: postgres:16
+    environment:
+      POSTGRES_DB: idp
+      POSTGRES_USER: idp_user
+      POSTGRES_PASSWORD: idp_password
+    volumes:
+      - idp_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U idp_user -d idp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+##################################################################################
+
+  idp:
+    container_name: idp
+    image: idp:latest
+    build:
+      context: ./identity-provider-wip/idp
+      dockerfile: Dockerfile
+    ports:
+      - "8082:8080"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+      CORS_ORIGIN: http://localhost,http://127.0.0.1,http://localhost:80,http://localhost:81,http://localhost:63342,http://127.0.0.1:63342
+      DB_JDBC_STRING: jdbc:postgresql://idp-db:5432/idp
+      DB_USER: idp_user
+      DB_PASSWORD: idp_password
+      RSA_PUBLIC_KEY_PATH: /app/keys/public-key.pem
+      RSA_PRIVATE_KEY_PATH: /app/keys/private-key.pem
+    volumes:
+      - ./identity-provider-wip/keys:/app/keys:ro
+    depends_on:
+      idp-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+##################################################################################
+
   java-backend:
     container_name: java-backend
     image: java-backend:latest
@@ -60,9 +104,10 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       MQTT_BROKER_URL: ${MQTT_BROKER_URL}
-      MQTT_PORT: ${MQTT_BROKER_PORT}
+      MQTT_BROKER_PORT: ${MQTT_BROKER_PORT_TCP}
       MQTT_USERNAME: ${MQTT_USERNAME}
       MQTT_PASSWORD: ${MQTT_PASSWORD}
+      MQTT_MESSAGE_PREFIX: ${MQTT_MESSAGE_PREFIX}
     depends_on:
       mosquitto:
           condition: service_started
@@ -97,10 +142,15 @@ services:
       - "443:443"  # HTTPS (konfiguriere SSL entsprechend)
     environment:
       MQTT_BROKER_URL:      ${MQTT_BROKER_URL}
-      MQTT_BROKER_PORT:     ${MQTT_BROKER_PORT}
+      MQTT_BROKER_PORT:     ${MQTT_BROKER_PORT_WS}
       MQTT_USERNAME:        ${MQTT_USERNAME}
       MQTT_PASSWORD:        ${MQTT_PASSWORD}
       MQTT_MESSAGE_PREFIX:  ${MQTT_MESSAGE_PREFIX}
+    depends_on:
+      java-backend:
+        condition: service_started
+      idp:
+        condition: service_started
     restart: unless-stopped
 
 ##################################################################################
@@ -118,7 +168,7 @@ services:
       - "444:443"  # HTTPS (konfiguriere SSL entsprechend)
     environment:
       MQTT_BROKER_URL:      ${MQTT_BROKER_URL}
-      MQTT_BROKER_PORT:     ${MQTT_BROKER_PORT}
+      MQTT_BROKER_PORT:     ${MQTT_BROKER_PORT_WS}
       MQTT_USERNAME:        ${MQTT_USERNAME}
       MQTT_PASSWORD:        ${MQTT_PASSWORD}
       MQTT_MESSAGE_PREFIX:  ${MQTT_MESSAGE_PREFIX}
@@ -129,6 +179,7 @@ services:
 
 volumes:
   mariadb_data:
+  idp_postgres_data:
 
 ##################################################################################
 ##################################################################################

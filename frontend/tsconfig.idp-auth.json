@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmitOnError": true,
+    "rootDir": "src/idp-auth",
+    "outDir": "generated/idp-auth",
+    "lib": ["ES2022", "DOM"],
+    "skipLibCheck": true,
+    "sourceMap": true
+  },
+  "include": ["src/idp-auth/**/*.ts"]
+}
