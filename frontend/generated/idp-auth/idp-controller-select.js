@@ -35,7 +35,7 @@ function redirectToLogin() {
     window.location.href = "./login.html";
 }
 function redirectToLobby() {
-    window.location.href = "../public/lobby.html";
+    window.location.href = "../pages/lobby.html";
 }
 function shouldRedirectToLogin(errorMessage) {
     const normalized = errorMessage.toLowerCase();

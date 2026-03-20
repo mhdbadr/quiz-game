@@ -66,7 +66,7 @@ function redirectToLogin(): void {
 }
 
 function redirectToLobby(): void {
-  window.location.href = "../public/lobby.html";
+  window.location.href = "../pages/lobby.html";
 }
 
 function shouldRedirectToLogin(errorMessage: string): boolean {
