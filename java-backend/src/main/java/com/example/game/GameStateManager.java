@@ -251,9 +251,51 @@ public class GameStateManager {
         publishQuestionState();
     }
 
+    // Abort the active game by canceling all timers, resetting the state and aborting the session in the database if it exists.
+    private void abortActiveGame() {
+        long sessionId = currentSessionId;
+        if (sessionId <= 0L && questionTimerId == -1 && evaluationTimerId == -1 && countdownTimerId == -1) {
+            return;
+        }
+
+        cancelCountdown();
+        cancelPreQuestionCheck();
+        cancelQuestionPhase();
+        cancelEvaluationPhase();
+
+        currentSequence.clear();
+        currentQuestionIndex = 1;
+        currentSessionId = 0L;
+        totalQuestions = 0;
+
+        if (sessionId > 0L) {
+            gameService.abortSession(sessionId, result -> {
+                if (result.failed()) {
+                    logger.error("Aktives Spiel konnte nicht abgebrochen werden.", result.cause());
+                    return;
+                }
+
+                publishLobbyState();
+            });
+            return;
+        }
+
+        publishLobbyState();
+    }
+
     // Start a countdown when all active players are ready.
     // Cancel it again when one active player is no longer ready.
     private void evaluateReadyState() {
+        boolean gameIsActive = currentSessionId > 0L || countdownTimerId != -1 || questionTimerId != -1 || evaluationTimerId != -1;
+        if (gameIsActive && playerService.getActiveLobbyPlayers().isEmpty()) {
+            abortActiveGame();
+            return;
+        }
+
+        // If the game is already active, we do not want to interrupt it by starting a new countdown.
+        if (gameIsActive) return;
+
+        // If there is no active game, we check whether all active players are ready to start a new game.
         if (areAllActivePlayersReady()) {
             startCountdownIfNeeded();
             return;
