@@ -47,7 +47,10 @@
     <section class="question-panel">
         <div class="question-head">
             <p class="question-meta" id="questionMeta">No active question</p>
-            <div class="timer-pill"><span id="timer">30</span>s</div>
+            <div class="timer-badge question-timer">
+                <span class="timer-icon" aria-hidden="true">&#128337;</span>
+                <span id="timer">30</span> Sekunden
+            </div>
         </div>
         <h2 id="questionText">Open this page, bind the controller in the frontend, and wait for the game to start.</h2>
         <p id="statusText" class="status-text">Waiting for MQTT connection.</p>

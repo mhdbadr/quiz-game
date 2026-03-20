@@ -103,18 +103,29 @@ h1 {
     font-size: 0.95rem;
 }
 
-.timer-pill {
+.timer-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font-weight: inherit;
+    font-size: inherit;
+}
+
+.question-timer {
+    margin-left: auto;
+}
+
+.timer-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 78px;
-    padding: 8px 12px;
-    border-radius: 999px;
-    background: linear-gradient(180deg, #edf5ff 0%, #dbe9fb 100%);
-    border: 1px solid #bfd4ef;
-    color: #16324a;
-    font-size: 1.1rem;
-    font-weight: 800;
+    font-size: 1rem;
+    line-height: 1;
 }
 
 #questionText {
