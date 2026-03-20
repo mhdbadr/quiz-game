@@ -1,6 +1,7 @@
 package com.example.mqtt;
 
 import com.example.game.GameService;
+import com.example.game.GameStateManager;
 import com.example.player.PlayerService;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -23,6 +24,7 @@ public class MqttController {
     private final EventBus eventBus;
     private final PlayerService playerService;
     private final GameService gameService;
+    private final GameStateManager gameStateManager;
 
     public MqttController(MqttClient mqttClient, Vertx vertx) {
         this.mqttClient = mqttClient;
@@ -30,6 +32,7 @@ public class MqttController {
         this.eventBus = vertx.eventBus();
         this.playerService = new PlayerService();
         this.gameService = new GameService();
+        this.gameStateManager = GameStateManager.getInstance(vertx);
     }
 
     public void registerEventBusConsumers() {
@@ -199,6 +202,22 @@ public class MqttController {
                             .put("ready", binding.isReady())
                             .put("disconnected", !binding.isConnected())
                             .put("score", 0.0)));
+
+            // Re-send the current active question so a freshly opened controller does not miss the MQTT start event.
+            gameService.fetchCurrentQuestion(questionResult -> {
+                if (questionResult.failed()) {
+                    return;
+                }
+
+                JsonObject question = questionResult.result();
+                mqttService.publishGameState(
+                        "QUESTION",
+                        question.getInteger("sessionId", 0),
+                        question.getInteger("questionIndex", 1),
+                        question.getInteger("totalQuestions", 0)
+                );
+                mqttService.publishQuestion(gameStateManager.toMqttQuestionPayload(question));
+            });
         });
     }
 
