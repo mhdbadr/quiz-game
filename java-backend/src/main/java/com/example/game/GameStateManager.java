@@ -31,9 +31,14 @@ public class GameStateManager {
     private final GameService gameService;
     private final PlayerService playerService;
     private int currentQuestionIndex = 1; // Start with the first question by default
+    private long currentSessionId = 0L;
+    private int totalQuestions = 0;
     private long countdownTimerId = -1; // Timer ID for the countdown, -1 means no countdown is running
     private int countdownSecondsLeft = 0; // Remaining seconds for the countdown
     private long preQuestionTimerId = -1; // Timer ID for the pre-question check, -1 means no pre-question check is running
+    private long questionTimerId = -1; // Timer for the current live question
+    private long evaluationTimerId = -1; // Timer for the short result phase between questions
+    private long questionPhaseEndsAt = 0L; // Absolute end timestamp for the active question
 
     private GameStateManager(Vertx vertx) {
         this.vertx = vertx;
@@ -80,6 +85,8 @@ public class GameStateManager {
             currentSequence.clear();
             currentSequence.add(result.result().getInteger("questionIndex", 1));
             currentQuestionIndex = result.result().getInteger("questionIndex", 1);
+            currentSessionId = result.result().getLong("sessionId", 0L);
+            totalQuestions = result.result().getInteger("totalQuestions", 0);
             HttpResponseUtil.respondJson(ctx, 200, result.result());
         });
     }
@@ -102,6 +109,8 @@ public class GameStateManager {
             currentSequence.clear();
             currentSequence.add(question.getInteger("questionIndex", nextIndex));
             currentQuestionIndex = question.getInteger("questionIndex", nextIndex);
+            currentSessionId = question.getLong("sessionId", 0L);
+            totalQuestions = question.getInteger("totalQuestions", 0);
             HttpResponseUtil.respondJson(ctx, 200, question);
         });
     }
@@ -150,6 +159,18 @@ public class GameStateManager {
 
             currentSequence.clear();
             currentQuestionIndex = 1;
+            currentSessionId = 0L;
+            totalQuestions = 0;
+            cancelQuestionPhase();
+            cancelEvaluationPhase();
+            eventBus.publish("mqtt.game.state", new JsonObject()
+                    .put("state", "END")
+                    .put("sessionId", result.result().getLong("sessionId", sessionId))
+                    .put("questionIndex", currentQuestionIndex)
+                    .put("totalQuestions", totalQuestions));
+            eventBus.publish("mqtt.game.end", new JsonObject()
+                    .put("sessionId", result.result().getLong("sessionId", sessionId))
+                    .put("totalQuestions", totalQuestions));
             HttpResponseUtil.respondJson(ctx, 200, result.result());
         });
     }
@@ -212,6 +233,22 @@ public class GameStateManager {
     // Listen to changes in the ready status of players and evaluate whether to start or cancel the countdown
     private void registerEventBusConsumers() {
         eventBus.consumer("game.ready.changed", msg -> evaluateReadyState());
+        eventBus.consumer("game.session.started", msg -> handleSessionStarted(asJson(msg.body())));
+    }
+
+    // Start the MQTT-driven question flow when the lobby countdown has created the active DB session.
+    private void handleSessionStarted(JsonObject body) {
+        cancelCountdown();
+        cancelPreQuestionCheck();
+        cancelQuestionPhase();
+        cancelEvaluationPhase();
+
+        currentQuestionIndex = 1;
+        if (body != null) {
+            currentSessionId = body.getLong("sessionId", 0L);
+        }
+
+        publishQuestionState();
     }
 
     // Start a countdown when all active players are ready.
@@ -224,6 +261,8 @@ public class GameStateManager {
 
         cancelCountdown();
         cancelPreQuestionCheck();
+        cancelQuestionPhase();
+        cancelEvaluationPhase();
         publishLobbyState();
     }
 
@@ -270,6 +309,23 @@ public class GameStateManager {
 
         vertx.cancelTimer(preQuestionTimerId);
         preQuestionTimerId = -1; // Reset the pre-question timer
+    }
+
+    // Cancel the active question timer if a new state interrupts the current question.
+    private void cancelQuestionPhase() {
+        if (questionTimerId == -1) return;
+
+        vertx.cancelTimer(questionTimerId);
+        questionTimerId = -1;
+        questionPhaseEndsAt = 0L;
+    }
+
+    // Cancel the evaluation timer that would otherwise auto-advance the round.
+    private void cancelEvaluationPhase() {
+        if (evaluationTimerId == -1) return;
+
+        vertx.cancelTimer(evaluationTimerId);
+        evaluationTimerId = -1;
     }
 
     // Send a short ping before the question starts and disconnect controllers
@@ -352,13 +408,108 @@ public class GameStateManager {
             }
 
             JsonObject question = result.result();
+            currentSessionId = question.getLong("sessionId", 0L);
+            totalQuestions = question.getInteger("totalQuestions", 0);
+            startQuestionPhase();
             eventBus.publish("mqtt.game.state", new JsonObject()
                     .put("state", "QUESTION")
-                    .put("sessionId", question.getLong("sessionId", 0L))
+                    .put("sessionId", currentSessionId)
                     .put("questionIndex", question.getInteger("questionIndex", currentQuestionIndex))
-                    .put("totalQuestions", question.getInteger("totalQuestions", 0)));
-            eventBus.publish("mqtt.game.question", question);
+                    .put("totalQuestions", totalQuestions));
+            eventBus.publish("mqtt.game.question", toMqttQuestionPayload(question));
         });
+    }
+
+    // Run the 30-second question phase on the server so MQTT controllers do not depend on REST polling.
+    private void startQuestionPhase() {
+        // Cancel any existing timers to avoid multiple overlapping timers
+        cancelQuestionPhase();
+        // We also cancel the evaluation phase
+        cancelEvaluationPhase();
+        questionPhaseEndsAt = System.currentTimeMillis() + 30_000L;
+
+        // Start a new timer for the question phase
+        questionTimerId = vertx.setTimer(30_000L, timerId -> {
+            questionTimerId = -1;
+            questionPhaseEndsAt = 0L;
+            publishEvaluationState();
+        });
+    }
+
+    // Publish the evaluation state and after 3 seconds either advance or end the round.
+    private void publishEvaluationState() {
+        eventBus.publish("mqtt.game.state", new JsonObject()
+                .put("state", "EVALUATION")
+                .put("sessionId", currentSessionId)
+                .put("questionIndex", currentQuestionIndex)
+                .put("totalQuestions", totalQuestions));
+
+        cancelEvaluationPhase();
+        evaluationTimerId = vertx.setTimer(3_000L, timerId -> {
+            evaluationTimerId = -1;
+
+            if (currentQuestionIndex >= totalQuestions) {
+                finishCurrentGame();
+                return;
+            }
+
+            currentQuestionIndex++;
+            publishQuestionState();
+        });
+    }
+
+    // Finish the active session and publish the MQTT end events for all controllers.
+    private void finishCurrentGame() {
+        if (currentSessionId <= 0) {
+            logger.warn("Cannot finish MQTT game without an active session id");
+            return;
+        }
+
+        gameService.finishSession(currentSessionId, result -> {
+            if (result.failed()) {
+                logger.error("MQTT game could not be finished.", result.cause());
+                return;
+            }
+
+            eventBus.publish("mqtt.game.state", new JsonObject()
+                    .put("state", "END")
+                    .put("sessionId", currentSessionId)
+                    .put("questionIndex", currentQuestionIndex)
+                    .put("totalQuestions", totalQuestions));
+            eventBus.publish("mqtt.game.end", new JsonObject()
+                    .put("sessionId", currentSessionId)
+                    .put("totalQuestions", totalQuestions));
+
+            currentSequence.clear();
+            currentQuestionIndex = 1;
+            currentSessionId = 0L;
+            totalQuestions = 0;
+        });
+    }
+
+    // convert the event bus message body to a JsonObject if possible
+    private JsonObject asJson(Object body) {
+        if (body instanceof JsonObject jsonObject) {
+            return jsonObject;
+        }
+        if (body instanceof String stringBody) {
+            try {
+                return new JsonObject(stringBody);
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    // Attach the current server-side question deadline so late subscribers see the correct remaining time.
+    public JsonObject toMqttQuestionPayload(JsonObject question) {
+        long endsAt = questionPhaseEndsAt > 0L ? questionPhaseEndsAt : System.currentTimeMillis() + 30_000L;
+        int remainingSeconds = (int) Math.max(0L, Math.ceil((endsAt - System.currentTimeMillis()) / 1000.0));
+
+        return question.copy()
+                .put("remainingSeconds", remainingSeconds)
+                .put("questionEndsAt", endsAt);
     }
 
 }
