@@ -2,6 +2,7 @@ package com.example.mqtt;
 
 import com.example.game.GameService;
 import com.example.game.GameStateManager;
+import com.example.lobby.LobbyDbService;
 import com.example.player.PlayerService;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -25,6 +26,7 @@ public class MqttController {
     private final PlayerService playerService;
     private final GameService gameService;
     private final GameStateManager gameStateManager;
+    private final LobbyDbService lobbyDbService;
 
     public MqttController(MqttClient mqttClient, Vertx vertx) {
         this.mqttClient = mqttClient;
@@ -33,6 +35,7 @@ public class MqttController {
         this.playerService = new PlayerService();
         this.gameService = new GameService();
         this.gameStateManager = GameStateManager.getInstance(vertx);
+        this.lobbyDbService = new LobbyDbService(vertx);
     }
 
     public void registerEventBusConsumers() {
@@ -137,6 +140,8 @@ public class MqttController {
 
             if (isControllerRegisterTopic(topic)) {
                 handleControllerRegister(topic, payload);
+            } else if (isControllerDisconnectTopic(topic)) {
+                handleControllerDisconnect(topic);
             } else if (isControllerPongTopic(topic)) {
                 handleControllerPong(topic);
             } else if (isPlayerReadyTopic(topic)) {
@@ -151,6 +156,7 @@ public class MqttController {
         // Subscribe to relevant MQTT topics with QoS levels
         mqttClient.subscribe(Map.of(
                 MqttTopics.controllerRegisterWildcard(), 1,
+                MqttTopics.controllerDisconnectWildcard(), 1,
                 MqttTopics.controllerPongWildcard(), 0,
                 MqttTopics.playerReadyWildcard(), 1,
                 MqttTopics.playerAnswerWildcard(), 1
@@ -236,6 +242,41 @@ public class MqttController {
             logger.info("Controller per pong bestaetigt: {}", controllerId);
         } catch (RuntimeException ex) {
             logger.warn("Pong fuer Controller {} konnte nicht verarbeitet werden: {}", controllerId, ex.getMessage());
+        }
+    }
+
+    // Handle explicit controller disconnect messages when a web controller page closes.
+    private void handleControllerDisconnect(String topic) {
+        String controllerId = getIdFromTopic(topic, "controller", "disconnect");
+        if (controllerId == null || controllerId.isBlank()) {
+            logger.warn("Controller-ID konnte nicht aus dem Disconnect-Topic gelesen werden: {}", topic);
+            return;
+        }
+
+        try {
+            playerService.markControllerDisconnected(controllerId);
+            logger.info("Controller disconnected explicitly: {}", controllerId);
+
+            playerService.getBindingByControllerId(controllerId).ifPresent(binding -> {
+                playerService.unbindController(binding.getUserId(), unbindResult -> {
+                    if (unbindResult.failed()) {
+                        logger.warn("Controller {} could not be unbound after disconnect: {}", controllerId, unbindResult.cause().getMessage());
+                    }
+                });
+
+                lobbyDbService.leavePlayerByIdpUser(binding.getUserId(), leaveResult -> {
+                    if (leaveResult.failed()) {
+                        logger.warn("Player {} could not leave active sessions after disconnect: {}", binding.getUserId(), leaveResult.cause().getMessage());
+                    }
+                });
+
+                eventBus.publish("game.ready.changed", new JsonObject()
+                        .put("controllerId", controllerId)
+                        .put("playerId", binding.getUserId())
+                        .put("reason", "explicit-disconnect"));
+            });
+        } catch (RuntimeException ex) {
+            logger.warn("Disconnect fuer Controller {} konnte nicht verarbeitet werden: {}", controllerId, ex.getMessage());
         }
     }
 
@@ -379,6 +420,11 @@ public class MqttController {
     // Identify if the topic matches the expected pattern for controller pong responses
     private boolean isControllerPongTopic(String topic) {
         return topic.startsWith(MqttTopics.getPrefix() + "controller/") && topic.endsWith("/pong");
+    }
+
+    // Identify if the topic matches the expected pattern for explicit controller disconnects.
+    private boolean isControllerDisconnectTopic(String topic) {
+        return topic.startsWith(MqttTopics.getPrefix() + "controller/") && topic.endsWith("/disconnect");
     }
 
     // Identify if the topic matches the expected pattern for player ready status updates
