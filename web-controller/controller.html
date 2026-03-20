@@ -13,13 +13,6 @@
 </head>
 
 <script src="env.js"></script>
-<script>
-    console.log("MQTT_BROKER_URL: ", window.__ENV__.MQTT_BROKER_URL);
-    console.log("MQTT_BROKER_PORT: ", window.__ENV__.MQTT_BROKER_PORT);
-    console.log("MQTT_USERNAME: ", window.__ENV__.MQTT_USERNAME);
-    console.log("MQTT_PASSWORD: ", window.__ENV__.MQTT_PASSWORD);
-    console.log("MQTT_MESSAGE_PREFIX: ", window.__ENV__.MQTT_MESSAGE_PREFIX);
-</script>
 <body>
 <main class="controller-shell">
     <header class="controller-header">
@@ -41,6 +34,11 @@
         <article class="info-card">
             <span class="info-label">Status</span>
             <strong id="gameState">WAITING</strong>
+        </article>
+        <article class="info-card">
+            <span class="info-label">Ready</span>
+            <strong id="readyState">NOT READY</strong>
+            <button id="readyToggleButton" class="ready-toggle" type="button" disabled>Set Ready</button>
         </article>
     </section>
 
