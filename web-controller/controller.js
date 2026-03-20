@@ -54,6 +54,7 @@ initializeController();
 function initializeController() {
     renderStaticData();
     setWaitingState("Waiting for MQTT connection.");
+    registerPageLifecycle();
     connectMqtt();
     bindAnswerButtons();
 }
@@ -368,6 +369,16 @@ function publishControllerPong(payload) {
     state.mqttClient.publish(topicControllerPong(state.controllerId), JSON.stringify(response), { qos: 0 });
 }
 
+// Publish an explicit disconnect so the backend can unbind the player and remove them from active sessions.
+function publishControllerDisconnect() {
+    if (!state.mqttClient || !state.controllerId) {
+        return;
+    }
+
+    const payload = JSON.stringify({ ts: Date.now() });
+    state.mqttClient.publish(topicControllerDisconnect(state.controllerId), payload, { qos: 1 });
+}
+
 // Render the answer options on the UI based on the current question's answers, and enable the buttons for interaction.
 function renderAnswerOptions(answers) {
     const answersByKey = new Map(
@@ -543,6 +554,17 @@ function setErrorState(message) {
     setStatus(message);
 }
 
+// When the page closes, behave like a logout on the gameplay side:
+// notify the backend, unbind the controller and remove the player from active sessions.
+function registerPageLifecycle() {
+    const handlePageExit = () => {
+        publishControllerDisconnect();
+    };
+
+    window.addEventListener("pagehide", handlePageExit);
+    window.addEventListener("beforeunload", handlePageExit);
+}
+
 // This topic is used by the controller to register itself with the backend when it connects to MQTT.
 function topicControllerRegister(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "register"); }
 
@@ -551,6 +573,9 @@ function topicControllerPing(id) { return buildTopic(MQTT_PREFIX, "controller", 
 
 // This topic is used by the backend to check if the controller is still active.
 function topicControllerPong(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "pong"); }
+
+// This topic is used by the controller to tell the backend that the page was closed.
+function topicControllerDisconnect(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "disconnect"); }
 
 // This topic is used by the backend to send updates about the player's status to the frontend
 function topicPlayerStatus(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "status"); }
