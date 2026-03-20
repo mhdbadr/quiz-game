@@ -162,17 +162,7 @@ public class LobbyDbService {
 
                 Long userId = user.result();
                 Long lobbyId = lobby.result();
-                db.preparedQuery(JOIN_LOBBY_SQL).execute(Tuple.of(lobbyId, userId), join -> {
-                    if (join.failed()) {
-                        handler.handle(Future.failedFuture(join.cause()));
-                        return;
-                    }
-
-                    handler.handle(Future.succeededFuture(new JsonObject()
-                            .put("message", "Spieler in Lobby registriert.")
-                            .put("sessionId", lobbyId)
-                            .put("userId", userId)));
-                });
+                rejoinFreshLobby(lobbyId, userId, username.trim(), handler);
             });
         });
     }
@@ -204,18 +194,7 @@ public class LobbyDbService {
 
                     Long userId = user.result();
                     Long lobbyId = lobby.result();
-                    db.preparedQuery(JOIN_LOBBY_SQL).execute(Tuple.of(lobbyId, userId), join -> {
-                        if (join.failed()) {
-                            handler.handle(Future.failedFuture(join.cause()));
-                            return;
-                        }
-
-                        handler.handle(Future.succeededFuture(new JsonObject()
-                            .put("message", "Spieler in Lobby registriert.")
-                            .put("sessionId", lobbyId)
-                            .put("userId", userId)
-                            .put("username", username)));
-                    });
+                    rejoinFreshLobby(lobbyId, userId, username, handler);
                 });
             });
         });
@@ -255,6 +234,48 @@ public class LobbyDbService {
                     handler.handle(Future.succeededFuture());
                 });
             });
+        });
+    }
+
+    // The player is removed from all active sessions first to ensure a clean state before joining the lobby.
+    private void rejoinFreshLobby(Long lobbyId, Long userId, String username,
+                                  Handler<AsyncResult<JsonObject>> handler) {
+        leavePlayerByLocalUserId(userId, left -> {
+            if (left.failed()) {
+                handler.handle(Future.failedFuture(left.cause()));
+                return;
+            }
+
+            // After leaving all sessions, the player can join the lobby again with a clean state.
+            db.preparedQuery(JOIN_LOBBY_SQL).execute(Tuple.of(lobbyId, userId), join -> {
+                if (join.failed()) {
+                    handler.handle(Future.failedFuture(join.cause()));
+                    return;
+                }
+
+                handler.handle(Future.succeededFuture(new JsonObject()
+                        .put("message", "Spieler in Lobby registriert.")
+                        .put("sessionId", lobbyId)
+                        .put("userId", userId)
+                        .put("username", username)));
+            });
+        });
+    }
+
+    // The player is removed from all active sessions to ensure they are not still marked as ready in an old session.
+    private void leavePlayerByLocalUserId(Long userId, Handler<AsyncResult<Void>> handler) {
+        if (userId == null) {
+            handler.handle(Future.succeededFuture());
+            return;
+        }
+
+        db.preparedQuery(LEAVE_ACTIVE_SESSIONS_SQL).execute(Tuple.of(userId), left -> {
+            if (left.failed()) {
+                handler.handle(Future.failedFuture(left.cause()));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture());
         });
     }
 
