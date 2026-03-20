@@ -1,6 +1,13 @@
-import { API_BASE, fetchJson, qs, readStorage, clearStorageKey, escapeHtml } from "./util.js";
+import { API_BASE, fetchJson, qs, readStorage, clearStorageKey, escapeHtml, parseJsonResponse } from "./util.js";
 
+// Base URL for the highscore API endpoints
 const HIGHSCORE_API_BASE = `${API_BASE}/highscores`;
+
+// Storage keys for the authentication token and bound controller information.
+const TOKEN_STORAGE_KEY = "idp_access_token";
+const BOUND_CONTROLLER_ID_KEY = "bound_controller_id";
+const BOUND_CONTROLLER_TYPE_KEY = "bound_controller_type";
+const authToken = sessionStorage.getItem(TOKEN_STORAGE_KEY) || localStorage.getItem(TOKEN_STORAGE_KEY);
 
 // state of the highscore page
 const state = {
@@ -59,22 +66,19 @@ function registerEvents() {
 
     // Back to lobby button to return to the lobby page.
     ui.backLobbyButton.addEventListener("click", () => {
-        window.location.href = "../public/lobby.html";
+        window.location.href = "../pages/lobby.html";
     });
 
     // Lobby button to return to the lobby page
     if (ui.lobbyButton) {
         ui.lobbyButton.addEventListener("click", () => {
-            window.location.href = "../public/lobby.html";
+            window.location.href = "../pages/lobby.html";
         });
     }
 
-    // Logout button to clear player info and return to the lobby page.
+    // Logout button to release the controller, clear session data and return to login.
     ui.logoutButton.addEventListener("click", () => {
-        clearStorageKey("lobby.playerId");
-        clearStorageKey("lobby.playerName");
-        // TODO: Redirect to Login page instead of lobby if implemented in the future.
-        window.location.href = "../public/lobby.html";
+        void logoutAndReleaseController();
     });
 }
 
@@ -152,6 +156,58 @@ function roundLengthLabel(roundLength) {
 // Update the label that shows the current player's name.
 function renderCurrentPlayerLabel() {
     ui.meLabel.innerHTML = `<b>${escapeHtml(state.playerName)}</b>`;
+}
+
+// Redirect the user to the login page.
+function redirectToLogin() { window.location.href = "../pages/login.html"; }
+
+async function releaseControllerBeforeLogout() {
+    if (!authToken) return;
+
+    // Send a request to the backend to release the controller bound to the current player.
+    const response = await fetch(`${API_BASE}/players/bind/me`, {
+        method: "DELETE",
+        headers: {
+            Authorization: `Bearer ${authToken}`,
+            Accept: "application/json",
+        },
+    });
+
+    // the controller was successfully released, we can proceed with logout.
+    if (response.status === 204) return;
+
+    // If the controller could not be released, we still proceed with logout but show an error message.
+    let message = "Controller konnte beim Logout nicht freigegeben werden.";
+    try {
+        const payload = await parseJsonResponse(response);
+        if (payload?.message) {
+            message = payload.message;
+        }
+    } catch {
+        // keep fallback message
+    }
+
+    throw new Error(message);
+}
+
+// Logout the player, release the controller and clear all session data before redirecting to the login page.
+async function logoutAndReleaseController() {
+    ui.logoutButton.disabled = true;
+    try {
+        await releaseControllerBeforeLogout();
+        clearStorageKey("lobby.playerId");
+        clearStorageKey("lobby.playerName");
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        sessionStorage.removeItem(BOUND_CONTROLLER_ID_KEY);
+        sessionStorage.removeItem(BOUND_CONTROLLER_TYPE_KEY);
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        localStorage.removeItem(BOUND_CONTROLLER_ID_KEY);
+        localStorage.removeItem(BOUND_CONTROLLER_TYPE_KEY);
+        redirectToLogin();
+    } catch (error) {
+        setStatus(error.message || "Logout fehlgeschlagen.");
+        ui.logoutButton.disabled = false;
+    }
 }
 
 // Display a status message in the highscore status area.
