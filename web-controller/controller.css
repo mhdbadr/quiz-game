@@ -51,13 +51,41 @@ h1 {
 
 .info-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 12px;
     margin-bottom: 16px;
 }
 
 .info-card {
     padding: 16px 18px;
+}
+
+.ready-toggle {
+    margin-top: 12px;
+    width: 100%;
+    border: 1px solid #5f8fbd;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #16324a;
+    padding: 8px 10px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ready-toggle:hover:not(:disabled) {
+    background: #e8f2fc;
+}
+
+.ready-toggle.is-ready {
+    background: #1c9b57;
+    border-color: #1c9b57;
+    color: #ffffff;
+}
+
+.ready-toggle:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 
 .info-label {
