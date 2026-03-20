@@ -40,19 +40,19 @@ public final class LobbySql {
     // This query builds the player list for the lobby screen.
     // Important:
     // - only players joined to the current lobby are shown
-    // - players with an OFFLINE controller are marked as disconnected
+    // - players without a currently assigned controller are marked as disconnected
     // - the best highscore is shown as the score column
     public static final String LOAD_PLAYERS_SQL = """
             SELECT gsp.user_id AS user_id,
                    COALESCE(u.display_name, u.username) AS username,
                    CASE
-                       WHEN ctrl.status IS NULL OR ctrl.status <> 'OFFLINE'
+                       WHEN ctrl.status IS NOT NULL AND ctrl.status <> 'OFFLINE'
                        THEN gsp.is_ready
                        ELSE 0
                    END AS is_ready,
                    ctrl.controller_id AS controller_id,
                    CASE
-                       WHEN ctrl.status = 'OFFLINE' THEN 1
+                       WHEN ctrl.status IS NULL OR ctrl.status = 'OFFLINE' THEN 1
                        ELSE 0
                    END AS disconnected,
                    COALESCE(score.best_points, 0) AS score
@@ -73,7 +73,7 @@ public final class LobbySql {
             ) score ON score.user_id = u.id
             WHERE gsp.game_session_id = ?
             ORDER BY
-                CASE WHEN ctrl.status = 'OFFLINE' THEN 1 ELSE 0 END,
+                CASE WHEN ctrl.status IS NULL OR ctrl.status = 'OFFLINE' THEN 1 ELSE 0 END,
                 username ASC
             """;
 
@@ -161,7 +161,8 @@ public final class LobbySql {
                 )
             WHERE gsp.game_session_id = ?
               AND gsp.is_ready = 0
-              AND (ctrl.status IS NULL OR ctrl.status <> 'OFFLINE')
+              AND ctrl.status IS NOT NULL
+              AND ctrl.status <> 'OFFLINE'
             """;
 
     // Counts how many questions match the current lobby config

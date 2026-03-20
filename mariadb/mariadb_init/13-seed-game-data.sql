@@ -88,10 +88,12 @@ INSERT IGNORE INTO game_session_players (game_session_id, user_id, controller_id
 
 -- Session 4 (2 Spieler, aktiv)
 (4, 2, NULL, 1, DATE_SUB(NOW(), INTERVAL 10 MINUTE)),
-(4, 3, NULL, 1, DATE_SUB(NOW(), INTERVAL 10 MINUTE) + INTERVAL 8 SECOND),
+(4, 3, NULL, 1, DATE_SUB(NOW(), INTERVAL 10 MINUTE) + INTERVAL 8 SECOND)
 
--- Session 5 (1 Spieler, Lobby)
-(5, 4, NULL, 1, NOW());
+-- Session 5 (Lobby) startet leer.
+-- Spieler werden erst durch echten Login/Join hinzugefuegt.
+-- (kein Seed-Eintrag in game_session_players fuer Session 5)
+;
 
 -- ============================================
 -- GAME SESSION QUESTIONS
