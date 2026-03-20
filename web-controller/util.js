@@ -1,54 +1,35 @@
-// Utility functions for DOM manipulation and HTTP requests.
+// Utility functions for the web controller.
 
 // Selects a single DOM element using a CSS selector.
 export const qs = (selector) => document.querySelector(selector);
 
-// Sends a GET request and parses the JSON response.
-export async function fetchJson(url) {
-    const response = await fetch(url, {
-        headers: {
-            Accept: "application/json",
-        },
-    });
-    return parseJsonResponse(response);
-}
-
-// Sends a POST request with a JSON body and parses the JSON response.
-export async function postJson(url, body) {
-    const response = await fetch(url, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-        },
-        body: JSON.stringify(body),
-    });
-    return parseJsonResponse(response);
-}
-
-// Parses a JSON response and checks for HTTP errors.
-export async function parseJsonResponse(response) {
-    let data = {};
+// Parses JSON from a payload-like value and falls back to an empty object on invalid input.
+export function parseJsonPayload(payload) {
+    if (!payload) return {};
 
     try {
-        data = await response.json();
-    } catch (_error) {
-        data = {};
+        return JSON.parse(payload.toString());
+    } catch (error) {
+        console.error("Invalid JSON payload", error);
+        return {};
     }
-
-    if (!response.ok) {
-        throw new Error(data.error || `Fehler: HTTP ${response.status}`);
-    }
-
-    return data;
 }
 
-// Escapes special characters in a string to prevent HTML injection.
-export function escapeHtml(text) {
-    return String(text)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&#039;");
+// Formats scores with two decimal places for a stable UI display.
+export function formatScore(score) {
+    return Number(score || 0).toFixed(2);
+}
+
+// Ensures that a topic prefix always ends with a trailing slash.
+export function normalizeTopicPrefix(prefix) {
+    if (!prefix) {
+        return "group-20/";
+    }
+
+    return prefix.endsWith("/") ? prefix : `${prefix}/`;
+}
+
+// Builds a topic from a prefix and path segments.
+export function buildTopic(prefix, ...segments) {
+    return `${prefix}${segments.join("/")}`;
 }
