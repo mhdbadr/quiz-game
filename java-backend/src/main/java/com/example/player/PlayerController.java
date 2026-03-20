@@ -41,6 +41,7 @@ public class PlayerController implements HttpController {
         router.post("/api/controllers/register").handler(this::handleRegisterController);
         router.get("/api/controllers/available").handler(this::handleGetAvailableControllers);
         router.post("/api/players/bind").handler(this::handleBindController);
+        router.delete("/api/players/bind/me").handler(this::handleUnbindOwnController);
         router.delete("/api/players/bind/:userId").handler(this::handleUnbindController);
         router.get("/api/lobby/status").handler(this::handleLobbyStatus);
     }
@@ -144,19 +145,36 @@ public class PlayerController implements HttpController {
                 return;
             }
 
-            playerService.unbindController(authorizedUser.userId(), result -> {
-                if (result.failed()) {
-                    handleError(ctx, result.cause());
-                    return;
-                }
-
-                ctx.response()
-                    .setStatusCode(204)
-                    .end();
-            });
+            unbindAuthorizedUser(ctx, authorizedUser);
         } catch (Throwable ex) {
             handleError(ctx, ex);
         }
+    }
+
+    private void handleUnbindOwnController(RoutingContext ctx) {
+        try {
+            var authorizedUser = resolveAuthorizedUser(ctx);
+            if (authorizedUser == null) {
+                return;
+            }
+
+            unbindAuthorizedUser(ctx, authorizedUser);
+        } catch (Throwable ex) {
+            handleError(ctx, ex);
+        }
+    }
+
+    private void unbindAuthorizedUser(RoutingContext ctx, AuthorizedUser authorizedUser) {
+        playerService.unbindController(authorizedUser.userId(), result -> {
+            if (result.failed()) {
+                handleError(ctx, result.cause());
+                return;
+            }
+
+            ctx.response()
+                .setStatusCode(204)
+                .end();
+        });
     }
 
     private void handleLobbyStatus(RoutingContext ctx) {

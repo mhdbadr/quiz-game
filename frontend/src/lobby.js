@@ -104,10 +104,7 @@ function registerEvents() {
     });
 
     ui.logoutButton.addEventListener("click", () => {
-        clearStorageKey("lobby.playerId");
-        clearStorageKey("lobby.playerName");
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-        redirectToLogin();
+        void logoutAndReleaseController();
     });
 
     if (ui.highscoresButton) {
@@ -315,6 +312,50 @@ function shouldRedirectToLogin(error) {
 
 function redirectToLogin() {
     window.location.href = "../pages/login.html";
+}
+
+async function releaseControllerBeforeLogout() {
+    if (!authToken) {
+        return;
+    }
+
+    const response = await fetch(`${API_BASE}/players/bind/me`, {
+        method: "DELETE",
+        headers: {
+            Authorization: `Bearer ${authToken}`,
+            Accept: "application/json",
+        },
+    });
+
+    if (response.status === 204) {
+        return;
+    }
+
+    let message = "Controller konnte beim Logout nicht freigegeben werden.";
+    try {
+        const payload = await parseJsonResponse(response);
+        if (payload?.message) {
+            message = payload.message;
+        }
+    } catch {
+        // keep fallback message
+    }
+
+    throw new Error(message);
+}
+
+async function logoutAndReleaseController() {
+    ui.logoutButton.disabled = true;
+    try {
+        await releaseControllerBeforeLogout();
+        clearStorageKey("lobby.playerId");
+        clearStorageKey("lobby.playerName");
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        redirectToLogin();
+    } catch (error) {
+        setLobbyStatus(error.message || "Logout fehlgeschlagen.");
+        ui.logoutButton.disabled = false;
+    }
 }
 
 // save the current player's ID and name to local storage
