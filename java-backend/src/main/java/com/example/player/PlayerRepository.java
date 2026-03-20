@@ -19,8 +19,11 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import static com.example.player.PlayerSql.BIND_CONTROLLER_SQL;
 import static com.example.player.PlayerSql.COUNT_BOUND_PLAYERS_SQL;
@@ -40,6 +43,11 @@ import static com.example.player.PlayerSql.UNBIND_CONTROLLER_SQL;
 import static com.example.player.PlayerSql.UPSERT_CONTROLLER_SQL;
 
 public class PlayerRepository {
+
+    // Store the current runtime state for MQTT and game flow.
+    private static final ConcurrentMap<String, ControllerInfo> controllersById = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, PlayerBinding> bindingsByUserId = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, String> userIdByControllerId = new ConcurrentHashMap<>();
 
     private final JDBCPool db;
     private volatile boolean idpBridgeSchemaChecked;
@@ -68,6 +76,7 @@ public class PlayerRepository {
                         return;
                     }
 
+                    rememberController(controller.get());
                     handler.handle(Future.succeededFuture(controller.get()));
                 });
             });
@@ -92,7 +101,9 @@ public class PlayerRepository {
                     return;
                 }
 
-                handler.handle(Future.succeededFuture(Optional.of(mapController(rows.next()))));
+                ControllerInfo controller = mapController(rows.next());
+                rememberController(controller);
+                handler.handle(Future.succeededFuture(Optional.of(controller)));
             });
         });
     }
@@ -106,7 +117,9 @@ public class PlayerRepository {
 
             var controllers = new ArrayList<ControllerInfo>();
             for (Row row : query.result()) {
-                controllers.add(mapController(row));
+                ControllerInfo controller = mapController(row);
+                rememberController(controller);
+                controllers.add(controller);
             }
             handler.handle(Future.succeededFuture(controllers));
         });
@@ -131,7 +144,9 @@ public class PlayerRepository {
                     return;
                 }
 
-                handler.handle(Future.succeededFuture(Optional.of(mapBinding(rows.next()))));
+                PlayerBinding binding = mapBinding(rows.next());
+                rememberBinding(binding);
+                handler.handle(Future.succeededFuture(Optional.of(binding)));
             });
         });
     }
@@ -155,7 +170,9 @@ public class PlayerRepository {
                     return;
                 }
 
-                handler.handle(Future.succeededFuture(Optional.of(mapBinding(rows.next()))));
+                PlayerBinding binding = mapBinding(rows.next());
+                rememberBinding(binding);
+                handler.handle(Future.succeededFuture(Optional.of(binding)));
             });
         });
     }
@@ -175,7 +192,9 @@ public class PlayerRepository {
 
                 var bindings = new ArrayList<PlayerBinding>();
                 for (Row row : query.result()) {
-                    bindings.add(mapBinding(row));
+                    PlayerBinding binding = mapBinding(row);
+                    rememberBinding(binding);
+                    bindings.add(binding);
                 }
 
                 handler.handle(Future.succeededFuture(bindings));
@@ -231,6 +250,7 @@ public class PlayerRepository {
                         Instant.now()
                     );
                     binding.setConnected(true);
+                    rememberBinding(binding);
                     handler.handle(Future.succeededFuture(binding));
                 });
         });
@@ -255,11 +275,13 @@ public class PlayerRepository {
                     return;
                 }
 
+                removeBinding(idpUserId);
                 handler.handle(Future.succeededFuture());
             });
         });
     }
 
+    // Update the connection status in the current runtime state and persist it for MQTT heartbeat checks.
     public void updateControllerStatus(String controllerId, ConnectionStatus status, Handler<AsyncResult<Void>> handler) {
         String sql = status == ConnectionStatus.CONNECTED ? MARK_CONTROLLER_CONNECTED_SQL : MARK_CONTROLLER_OFFLINE_SQL;
         db.preparedQuery(sql).execute(Tuple.of(controllerId), query -> {
@@ -267,8 +289,74 @@ public class PlayerRepository {
                 handler.handle(Future.failedFuture(query.cause()));
                 return;
             }
+
+            // Update the runtime state.
+            ControllerInfo controller = controllersById.get(controllerId);
+            if (controller != null) {
+                if (status == ConnectionStatus.CONNECTED) {
+                    controller.markConnected();
+                } else {
+                    controller.markDisconnected();
+                }
+            }
+
+            // Update the runtime state for the bound player
+            String userId = userIdByControllerId.get(controllerId);
+            if (userId != null) {
+                PlayerBinding binding = bindingsByUserId.get(userId);
+                if (binding != null) {
+                    binding.setConnected(status == ConnectionStatus.CONNECTED);
+                    if (status != ConnectionStatus.CONNECTED) {
+                        binding.setReady(false);
+                    }
+                }
+            }
+
             handler.handle(Future.succeededFuture());
         });
+    }
+
+    // Update the ready flag in the current runtime state.
+    public void updatePlayerReady(String userId, boolean ready) {
+        PlayerBinding binding = bindingsByUserId.get(userId);
+        if (binding == null) {
+            return;
+        }
+
+        binding.setReady(ready);
+    }
+
+    // Return all known controllers for MQTT heartbeat checks.
+    public List<ControllerInfo> getAllControllers() {
+        var controllers = new ArrayList<>(controllersById.values());
+        controllers.sort(Comparator.comparing(ControllerInfo::getControllerId));
+        return controllers;
+    }
+
+    // Return one known binding by controller id.
+    public Optional<PlayerBinding> getBindingByControllerId(String controllerId) {
+        String userId = userIdByControllerId.get(controllerId);
+        if (userId == null) {
+            return Optional.empty();
+        }
+
+        return Optional.ofNullable(bindingsByUserId.get(userId));
+    }
+
+    // Return all known bindings in the current runtime state.
+    public List<PlayerBinding> getAllBindings() {
+        return new ArrayList<>(bindingsByUserId.values());
+    }
+
+    // Disconnect controllers that have not sent a heartbeat in time.
+    public List<ControllerInfo> disconnectControllersWithoutHeartbeat(long timeoutMs) {
+        Instant cutoff = Instant.now().minusMillis(timeoutMs);
+        return disconnectControllersWithoutSignalSince(cutoff);
+    }
+
+    // Disconnect controllers that did not answer after a ping was sent.
+    public List<ControllerInfo> disconnectControllersWithoutPongSince(Instant pingSentAt) {
+        return disconnectControllersWithoutSignalSince(pingSentAt);
     }
 
     public void hasBindingForLocalUser(Long localUserId, Handler<AsyncResult<Boolean>> handler) {
@@ -482,5 +570,89 @@ public class PlayerRepository {
         }
 
         return cause.getMessage().toLowerCase().contains(pattern);
+    }
+
+    // Update the runtime state with the loaded or modified controller info
+    private void rememberController(ControllerInfo controller) {
+        controllersById.compute(controller.getControllerId(), (id, existing) -> {
+            ControllerInfo current = existing != null ? existing : controller;
+
+            // If the controller already exists in the runtime state,
+            // we want to keep the existing connection status and bound user info
+            if (existing != null) {
+                if (controller.getStatus() == ConnectionStatus.CONNECTED) {
+                    current.markConnected();
+                } else {
+                    current.markDisconnected();
+                }
+            }
+
+            if (controller.getBoundUserId() != null && !controller.getBoundUserId().isBlank()) {
+                current.bindToUser(controller.getBoundUserId());
+                userIdByControllerId.put(controller.getControllerId(), controller.getBoundUserId());
+            }
+
+            return current;
+        });
+    }
+
+    // Update the runtime state with the loaded or modified binding info
+    private void rememberBinding(PlayerBinding binding) {
+        bindingsByUserId.put(binding.getUserId(), binding);
+        userIdByControllerId.put(binding.getControllerId(), binding.getUserId());
+
+        ControllerInfo controller = controllersById.get(binding.getControllerId());
+        if (controller != null) {
+            controller.bindToUser(binding.getUserId());
+            if (binding.isConnected()) {
+                controller.markConnected();
+            } else {
+                controller.markDisconnected();
+            }
+        }
+    }
+
+    // Remove the user binding from the runtime state and update the bound controller info
+    private void removeBinding(String userId) {
+        PlayerBinding binding = bindingsByUserId.remove(userId);
+        if (binding == null) {
+            return;
+        }
+
+        userIdByControllerId.remove(binding.getControllerId());
+        ControllerInfo controller = controllersById.get(binding.getControllerId());
+        if (controller != null) {
+            controller.unbind();
+        }
+    }
+
+    // Find controllers that are still marked as connected but did not send a heartbeat or pong signal
+    private List<ControllerInfo> disconnectControllersWithoutSignalSince(Instant cutoff) {
+        var disconnectedControllers = new ArrayList<ControllerInfo>();
+
+
+        for (ControllerInfo controller : controllersById.values()) {
+            if (controller.getStatus() != ConnectionStatus.CONNECTED) {
+                continue;
+            }
+
+            if (controller.getLastHeartbeatAt().isAfter(cutoff)) {
+                continue;
+            }
+
+            controller.markDisconnected(); // Disconnect the controller in the runtime state
+
+            // Also update the bound player state if there is a binding for this controller
+            PlayerBinding binding = getBindingByControllerId(controller.getControllerId()).orElse(null);
+            if (binding != null) {
+                binding.setConnected(false);
+                binding.setReady(false);
+            }
+
+            disconnectedControllers.add(controller);
+        }
+
+        disconnectedControllers.sort(Comparator.comparing(ControllerInfo::getControllerId));
+        return disconnectedControllers;
     }
 }
