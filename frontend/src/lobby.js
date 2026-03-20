@@ -4,7 +4,9 @@ getCheckboxValues, fetchJson, postJson, escapeHtml, parseJsonResponse } from "./
 // API base URL for lobby-related requests
 const LOBBY_API_BASE = `${API_BASE}/lobby`;
 const TOKEN_STORAGE_KEY = "idp_access_token";
-const authToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+const BOUND_CONTROLLER_ID_KEY = "bound_controller_id";
+const BOUND_CONTROLLER_TYPE_KEY = "bound_controller_type";
+const authToken = sessionStorage.getItem(TOKEN_STORAGE_KEY) || localStorage.getItem(TOKEN_STORAGE_KEY);
 // Polling intervals for refreshing the lobby state
 const LOBBY_POLL_INTERVAL_MS = 3000;
 const COUNTDOWN_POLL_INTERVAL_MS = 1000;
@@ -20,6 +22,8 @@ const state = {
     preserveLocalConfig: false,
     countdownWasActive: false,
     countdownActive: false,
+    previousLobbyState: null,
+    hasLoadedLobbyOnce: false,
     refreshInProgress: false,
     refreshTimerId: null,
 
@@ -59,8 +63,6 @@ async function initializeLobbyPage() {
     await joinLobby();
     await loadCategories();
     await refreshLobby();
-
-    scheduleNextRefresh(); // plan the next refresh after the initial load
 }
 
 // Event listeners for the lobby page controls.
@@ -180,6 +182,7 @@ async function refreshLobby() {
 
 // Show the countdown in the lobby and switch to the game page after the start.
 function updateLobbyStatus(lobby) {
+    const previousLobbyState = state.previousLobbyState;
     // Update the countdown active state based on the lobby data
     state.countdownActive = Boolean(lobby.countdownActive);
 
@@ -195,9 +198,44 @@ function updateLobbyStatus(lobby) {
         return;
     }
 
-    if (lobby.state === "COUNTDOWN") {
-        window.location.href = "../public/question.html";
+    const shouldRedirectToGame = state.hasLoadedLobbyOnce
+        && previousLobbyState === "LOBBY"
+        && lobby.state === "COUNTDOWN";
+
+    state.previousLobbyState = lobby.state || null;
+    state.hasLoadedLobbyOnce = true;
+
+    if (shouldRedirectToGame) {
+        redirectToGameView();
+        return;
     }
+
+    if (lobby.state === "LOBBY") {
+        setLobbyStatus("Warte auf den Spielstart.");
+    }
+}
+
+function redirectToGameView() {
+    const boundControllerId = sessionStorage.getItem(BOUND_CONTROLLER_ID_KEY)
+        || localStorage.getItem(BOUND_CONTROLLER_ID_KEY)
+        || "";
+    const boundControllerType = sessionStorage.getItem(BOUND_CONTROLLER_TYPE_KEY)
+        || localStorage.getItem(BOUND_CONTROLLER_TYPE_KEY)
+        || "";
+
+    const isWebController = boundControllerType.toUpperCase() === "WEB"
+        || boundControllerId.startsWith("web-");
+
+    if (!isWebController) {
+        window.location.href = "../public/question.html";
+        return;
+    }
+
+    const controllerUrl = new URL(`http://${window.location.hostname}:81/controller.html`);
+    controllerUrl.searchParams.set("id", boundControllerId || "web-controller");
+    controllerUrl.searchParams.set("playerId", state.player.id || "");
+    controllerUrl.searchParams.set("playerName", state.player.name || "");
+    window.location.href = controllerUrl.toString();
 }
 
 // Load categories from the API and render them as checkboxes.
@@ -384,6 +422,11 @@ async function logoutAndReleaseController() {
         clearStorageKey("lobby.playerId");
         clearStorageKey("lobby.playerName");
         sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        sessionStorage.removeItem(BOUND_CONTROLLER_ID_KEY);
+        sessionStorage.removeItem(BOUND_CONTROLLER_TYPE_KEY);
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        localStorage.removeItem(BOUND_CONTROLLER_ID_KEY);
+        localStorage.removeItem(BOUND_CONTROLLER_TYPE_KEY);
         redirectToLogin();
     } catch (error) {
         setLobbyStatus(error.message || "Logout fehlgeschlagen.");
