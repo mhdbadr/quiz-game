@@ -302,7 +302,7 @@ function handleGameEnd(payload) {
         return;
     }
 
-    const resultsUrl = new URL(`http://${window.location.hostname}/public/results.html`);
+    const resultsUrl = new URL(`http://${window.location.hostname}/pages/results.html`);
     resultsUrl.searchParams.set("sessionId", String(sessionId));
     window.location.href = resultsUrl.toString();
 }
