@@ -4,7 +4,6 @@ import com.example.game.GameService;
 import com.example.game.GameStateManager;
 import com.example.lobby.LobbyDbService;
 import com.example.player.PlayerService;
-import com.example.player.dto.BindControllerRequest;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.eventbus.EventBus;
@@ -13,11 +12,6 @@ import io.vertx.mqtt.MqttClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
@@ -25,36 +19,23 @@ import java.util.UUID;
 public class MqttController {
 
     private static final Logger logger = LoggerFactory.getLogger(MqttController.class);
-    private static final String TOKEN_TYPE_BEARER = "Bearer";
-    private static final String DEFAULT_IDP_RFID_URL = "http://idp:8080/api/v1/auth/rfid";
-    private static final String DEFAULT_IDP_AUTH_ME_URL = "http://idp:8080/api/v1/auth/me";
 
     private final MqttService mqttService;
     private final MqttClient mqttClient;
     private final EventBus eventBus;
-    private final Vertx vertx;
     private final PlayerService playerService;
     private final GameService gameService;
     private final GameStateManager gameStateManager;
     private final LobbyDbService lobbyDbService;
-    private final HttpClient httpClient;
-    private final String idpRfidUrl;
-    private final String idpAuthMeUrl;
 
     public MqttController(MqttClient mqttClient, Vertx vertx) {
         this.mqttClient = mqttClient;
         this.mqttService = new MqttService(mqttClient);
-        this.vertx = vertx;
         this.eventBus = vertx.eventBus();
         this.playerService = new PlayerService();
         this.gameService = new GameService();
         this.gameStateManager = GameStateManager.getInstance(vertx);
         this.lobbyDbService = new LobbyDbService(vertx);
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(2))
-                .build();
-        this.idpRfidUrl = resolveUrl("IDP_RFID_LOGIN_URL", DEFAULT_IDP_RFID_URL);
-        this.idpAuthMeUrl = resolveUrl("IDP_AUTH_ME_URL", DEFAULT_IDP_AUTH_ME_URL);
     }
 
     public void registerEventBusConsumers() {
@@ -161,8 +142,6 @@ public class MqttController {
                 handleControllerRegister(topic, payload);
             } else if (isControllerDisconnectTopic(topic)) {
                 handleControllerDisconnect(topic);
-            } else if (isControllerRfidTopic(topic)) {
-                handleControllerRfid(topic, payload);
             } else if (isControllerPongTopic(topic)) {
                 handleControllerPong(topic);
             } else if (isPlayerReadyTopic(topic)) {
@@ -178,7 +157,6 @@ public class MqttController {
         mqttClient.subscribe(Map.of(
                 MqttTopics.controllerRegisterWildcard(), 1,
                 MqttTopics.controllerDisconnectWildcard(), 1,
-                MqttTopics.controllerRfidWildcard(), 1,
                 MqttTopics.controllerPongWildcard(), 0,
                 MqttTopics.playerReadyWildcard(), 1,
                 MqttTopics.playerAnswerWildcard(), 1
@@ -302,126 +280,14 @@ public class MqttController {
         }
     }
 
-    // Handle RFID scans from hardware controllers and bind/login users through the IdP.
-    private void handleControllerRfid(String topic, Buffer payload) {
-        String controllerId = getIdFromTopic(topic, "controller", "rfid");
-        if (controllerId == null || controllerId.isBlank()) {
-            logger.warn("Controller-ID konnte nicht aus dem RFID-Topic gelesen werden: {}", topic);
-            return;
-        }
-
-        JsonObject body = parsePayload(payload);
-        if (body == null) {
-            logger.warn("Ungueltiges JSON beim RFID Login fuer Controller {}", controllerId);
-            mqttService.publishControllerMessage(controllerId, "error", "Invalid RFID payload");
-            return;
-        }
-
-        String rfidTag = body.getString("rfidTag");
-        if (rfidTag == null || rfidTag.isBlank()) {
-            mqttService.publishControllerMessage(controllerId, "error", "RFID tag is missing");
-            return;
-        }
-
-        playerService.registerController(controllerId, "HARDWARE", registerResult -> {
-            if (registerResult.failed()) {
-                logger.warn("RFID login failed because controller {} could not register: {}", controllerId, registerResult.cause().getMessage());
-                mqttService.publishControllerMessage(controllerId, "error", "Controller registration failed");
-                return;
-            }
-
-            vertx.executeBlocking(promise -> {
-                try {
-                    String token = authenticateByRfid(rfidTag.trim());
-                    AuthorizedUser authorizedUser = resolveAuthorizedUser(token);
-                    promise.complete(new JsonObject()
-                            .put("token", token)
-                            .put("userId", authorizedUser.userId())
-                            .put("username", authorizedUser.username()));
-                } catch (Exception ex) {
-                    promise.fail(ex);
-                }
-            }, authResult -> {
-                if (authResult.failed()) {
-                    logger.warn("RFID login failed on controller {}: {}", controllerId, authResult.cause().getMessage());
-                    mqttService.publishControllerMessage(controllerId, "error", "RFID card not recognized");
-                    return;
-                }
-
-                JsonObject authPayload = (JsonObject) authResult.result();
-                String userId = authPayload.getString("userId");
-                String username = authPayload.getString("username");
-
-                if (userId == null || userId.isBlank() || username == null || username.isBlank()) {
-                    mqttService.publishControllerMessage(controllerId, "error", "Unable to resolve user from RFID");
-                    return;
-                }
-
-                var existingBinding = playerService.getBindingByControllerId(controllerId);
-                if (existingBinding.isPresent()) {
-                    var binding = existingBinding.get();
-                    if (!userId.equals(binding.getUserId())) {
-                        mqttService.publishControllerMessage(controllerId, "error", "Controller already assigned");
-                        return;
-                    }
-
-                    lobbyDbService.joinPlayerByIdpUser(userId, username, joinResult -> {
-                        if (joinResult.failed()) {
-                            logger.warn("RFID rejoin failed for user {}: {}", userId, joinResult.cause().getMessage());
-                        }
-                        if (joinResult.succeeded()) {
-                            mqttService.publishControllerSession(controllerId, extractLocalPlayerId(joinResult.result()), username);
-                        }
-                        publishPlayerStatus(binding);
-                        mqttService.publishControllerMessage(controllerId, "info", "RFID login successful");
-                    });
-                    return;
-                }
-
-                BindControllerRequest bindRequest = new BindControllerRequest();
-                bindRequest.setUserId(userId);
-                bindRequest.setUsername(username);
-                bindRequest.setControllerId(controllerId);
-                bindRequest.setControllerType("HARDWARE");
-
-                playerService.bindController(bindRequest, bindResult -> {
-                    if (bindResult.failed()) {
-                        logger.warn("RFID bind failed for controller {} and user {}: {}", controllerId, userId, bindResult.cause().getMessage());
-                        String message = bindResult.cause().getMessage() == null ? "" : bindResult.cause().getMessage();
-                        if (message.toLowerCase().contains("already")) {
-                            mqttService.publishControllerMessage(controllerId, "error", "Account or controller already in use");
-                        } else {
-                            mqttService.publishControllerMessage(controllerId, "error", "Controller bind failed");
-                        }
-                        return;
-                    }
-
-                    var binding = bindResult.result();
-                    lobbyDbService.joinPlayerByIdpUser(userId, username, joinResult -> {
-                        if (joinResult.failed()) {
-                            logger.warn("RFID join failed for user {}: {}", userId, joinResult.cause().getMessage());
-                        }
-                        if (joinResult.succeeded()) {
-                            mqttService.publishControllerSession(controllerId, extractLocalPlayerId(joinResult.result()), username);
-                        }
-
-                        publishPlayerStatus(binding);
-                        eventBus.publish("game.ready.changed", new JsonObject()
-                                .put("playerId", binding.getUserId())
-                                .put("ready", binding.isReady())
-                                .put("reason", "rfid-login"));
-                        mqttService.publishControllerMessage(controllerId, "info", "RFID login successful");
-                    });
-                });
-            });
-        });
-    }
-
     // Handle player ready messages received via MQTT
     private void handlePlayerReady(String topic, Buffer payload) {
         // Extract the playerId from the MQTT ready topic
         String playerId = getIdFromTopic(topic, "player", "ready");
-        if (playerId == null) playerId = "";
+        if (playerId == null || playerId.isBlank()) {
+            logger.warn("Player-ID konnte nicht aus dem Ready-Topic gelesen werden: {}", topic);
+            return;
+        }
 
         // Read the JSON payload
         JsonObject body = parsePayload(payload);
@@ -431,34 +297,24 @@ public class MqttController {
         }
 
         boolean ready = body.getBoolean("ready", false);
-        String controllerId = body.getString("controllerId");
 
         try {
-            String resolvedPlayerId = "";
-
-            if (!playerId.isBlank() && playerService.updatePlayerReady(playerId, ready)) {
-                resolvedPlayerId = playerId;
-            } else if (controllerId != null && !controllerId.isBlank()) {
-                var updatedBinding = playerService.updatePlayerReadyByControllerId(controllerId, ready);
-                if (updatedBinding.isPresent()) {
-                    resolvedPlayerId = updatedBinding.get().getUserId();
-                }
-            }
-
-            if (resolvedPlayerId.isBlank()) {
-                logger.warn("Ready update ignored because no player binding was resolved. topicPlayerId={}, controllerId={}",
-                        playerId, controllerId);
-                return;
-            }
-
-            final String finalResolvedPlayerId = resolvedPlayerId;
-            logger.info("Ready-Status gesetzt: playerId={}, controllerId={}, ready={}", finalResolvedPlayerId, controllerId, ready);
+            // Update the ready flag of the bound player
+            playerService.updatePlayerReady(playerId, ready);
+            logger.info("Ready-Status gesetzt: playerId={}, ready={}", playerId, ready);
+            // After updating the ready status, publish the updated status of the player to MQTT clients
             playerService.getActiveLobbyPlayers().stream()
-                    .filter(binding -> finalResolvedPlayerId.equals(binding.getUserId()))
+                    .filter(binding -> playerId.equals(binding.getUserId()))
                     .findFirst()
-                    .ifPresent(this::publishPlayerStatus);
+                    .ifPresent(binding -> eventBus.publish("mqtt.player.status", new JsonObject()
+                            .put("playerId", binding.getUserId())
+                            .put("username", binding.getUsername())
+                            .put("controllerId", binding.getControllerId())
+                            .put("ready", binding.isReady())
+                            .put("disconnected", !binding.isConnected())
+                            .put("score", 0.0)));
             eventBus.publish("game.ready.changed", new JsonObject()
-                    .put("playerId", finalResolvedPlayerId)
+                    .put("playerId", playerId)
                     .put("ready", ready));
         } catch (RuntimeException ex) {
             logger.warn("Ready fuer Spieler {} konnte nicht verarbeitet werden: {}", playerId, ex.getMessage());
@@ -571,10 +427,6 @@ public class MqttController {
         return topic.startsWith(MqttTopics.getPrefix() + "controller/") && topic.endsWith("/disconnect");
     }
 
-    private boolean isControllerRfidTopic(String topic) {
-        return topic.startsWith(MqttTopics.getPrefix() + "controller/") && topic.endsWith("/rfid");
-    }
-
     // Identify if the topic matches the expected pattern for player ready status updates
     private boolean isPlayerReadyTopic(String topic) {
         return topic.startsWith(MqttTopics.getPrefix() + "player/") && topic.endsWith("/ready");
@@ -583,82 +435,5 @@ public class MqttController {
     // Identify if the topic matches the expected pattern for player answer submissions
     private boolean isPlayerAnswerTopic(String topic) {
         return topic.startsWith(MqttTopics.getPrefix() + "player/") && topic.endsWith("/answer");
-    }
-
-    private String resolveUrl(String envVar, String fallback) {
-        String explicit = System.getenv(envVar);
-        if (explicit != null && !explicit.isBlank()) {
-            return explicit.trim();
-        }
-        return fallback;
-    }
-
-    private String authenticateByRfid(String rfidTag) throws Exception {
-        JsonObject body = new JsonObject().put("rfidTag", rfidTag);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(idpRfidUrl))
-                .timeout(Duration.ofSeconds(4))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.encode()))
-                .build();
-
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IllegalStateException("RFID authentication failed with status " + response.statusCode());
-        }
-
-        JsonObject payload = new JsonObject(response.body());
-        String token = payload.getString("token");
-        if (token == null || token.isBlank()) {
-            throw new IllegalStateException("RFID authentication response did not include a token");
-        }
-        return token;
-    }
-
-    private AuthorizedUser resolveAuthorizedUser(String token) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(idpAuthMeUrl))
-                .timeout(Duration.ofSeconds(4))
-                .header("Authorization", TOKEN_TYPE_BEARER + " " + token)
-                .GET()
-                .build();
-
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IllegalStateException("IDP /auth/me failed with status " + response.statusCode());
-        }
-
-        JsonObject payload = new JsonObject(response.body());
-        String userId = payload.getString("id");
-        String username = payload.getString("username");
-        if (userId == null || userId.isBlank() || username == null || username.isBlank()) {
-            throw new IllegalStateException("IDP /auth/me response is missing required fields");
-        }
-        return new AuthorizedUser(userId.trim(), username.trim());
-    }
-
-    private void publishPlayerStatus(com.example.player.model.PlayerBinding binding) {
-        eventBus.publish("mqtt.player.status", new JsonObject()
-                .put("playerId", binding.getUserId())
-                .put("username", binding.getUsername())
-                .put("controllerId", binding.getControllerId())
-                .put("ready", binding.isReady())
-                .put("disconnected", !binding.isConnected())
-                .put("score", 0.0));
-    }
-
-    private String extractLocalPlayerId(JsonObject joinPayload) {
-        if (joinPayload == null) {
-            return "";
-        }
-
-        Object raw = joinPayload.getValue("userId");
-        if (raw == null) {
-            return "";
-        }
-        return String.valueOf(raw);
-    }
-
-    private record AuthorizedUser(String userId, String username) {
     }
 }

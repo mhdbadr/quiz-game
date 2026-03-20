@@ -317,14 +317,13 @@ public class PlayerRepository {
     }
 
     // Update the ready flag in the current runtime state.
-    public boolean updatePlayerReady(String userId, boolean ready) {
+    public void updatePlayerReady(String userId, boolean ready) {
         PlayerBinding binding = bindingsByUserId.get(userId);
         if (binding == null) {
-            return false;
+            return;
         }
 
         binding.setReady(ready);
-        return true;
     }
 
     // Return all known controllers for MQTT heartbeat checks.

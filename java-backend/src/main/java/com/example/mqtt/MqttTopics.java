@@ -32,10 +32,6 @@ public final class MqttTopics {
         return getPrefix() + "controller/+/disconnect";
     }
 
-    public static String controllerRfidWildcard() {
-        return getPrefix() + "controller/+/rfid";
-    }
-
     // Wildcard topic for subscribing to all player ready messages.
     public static String playerReadyWildcard() {
         return getPrefix() + "player/+/ready";
@@ -75,18 +71,6 @@ public final class MqttTopics {
 
     public static String controllerDisconnect(String controllerId) {
         return getPrefix() + "controller/" + controllerId + "/disconnect";
-    }
-
-    public static String controllerRfid(String controllerId) {
-        return getPrefix() + "controller/" + controllerId + "/rfid";
-    }
-
-    public static String controllerMessage(String controllerId) {
-        return getPrefix() + "controller/" + controllerId + "/message";
-    }
-
-    public static String controllerSession(String controllerId) {
-        return getPrefix() + "controller/" + controllerId + "/session";
     }
 
     /**
