@@ -15,12 +15,13 @@
     </appender>
 
     <!-- Root Logger (Standard-Level) -->
-    <root level="debug">
+    <root level="INFO">
         <appender-ref ref="STDOUT"/>
     </root>
 
     <!-- Package-spezifische Log-Level -->
     <logger name="com.example.database" level="WARN"/>
+    <logger name="org.mariadb" level="WARN"/>
     <logger name="com.example.mqtt" level="INFO"/>
     <logger name="com.example.websocket" level="INFO"/>
     <logger name="io.vertx" level="INFO"/>
