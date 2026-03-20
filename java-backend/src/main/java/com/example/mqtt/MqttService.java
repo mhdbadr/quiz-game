@@ -96,4 +96,34 @@ public class MqttService {
         mqttClient.publish(MqttTopics.gameEnd(), data.toBuffer(), MqttQoS.AT_MOST_ONCE, false, false);
         logger.info("MQTT published game end: {}", data);
     }
+
+    public void publishControllerMessage(String controllerId, String level, String message) {
+        if (controllerId == null || controllerId.isBlank()) {
+            return;
+        }
+
+        JsonObject data = new JsonObject()
+                .put("controllerId", controllerId)
+                .put("level", level == null || level.isBlank() ? "info" : level)
+                .put("message", message == null ? "" : message)
+                .put("ts", System.currentTimeMillis());
+
+        mqttClient.publish(MqttTopics.controllerMessage(controllerId), data.toBuffer(), MqttQoS.AT_MOST_ONCE, false, false);
+        logger.info("MQTT published controller message: {}", data);
+    }
+
+    public void publishControllerSession(String controllerId, String playerId, String username) {
+        if (controllerId == null || controllerId.isBlank()) {
+            return;
+        }
+
+        JsonObject data = new JsonObject()
+                .put("controllerId", controllerId)
+                .put("playerId", playerId == null ? "" : playerId)
+                .put("username", username == null ? "" : username)
+                .put("ts", System.currentTimeMillis());
+
+        mqttClient.publish(MqttTopics.controllerSession(controllerId), data.toBuffer(), MqttQoS.AT_MOST_ONCE, false, false);
+        logger.info("MQTT published controller session: {}", data);
+    }
 }
