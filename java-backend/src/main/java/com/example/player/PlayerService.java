@@ -168,6 +168,12 @@ public class PlayerService {
         });
     }
 
+    public void markControllerDisconnected(String controllerId) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        playerRepository.updateControllerStatus(normalizedControllerId, ConnectionStatus.DISCONNECTED, result -> {
+        });
+    }
+
     // Update the ready flag for the current player in the lobby.
     public void updatePlayerReady(String userId, boolean ready) {
         var normalizedUserId = requireNonBlank(userId, "userId is required");
