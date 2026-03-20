@@ -5,6 +5,7 @@ import com.example.player.dto.BindControllerRequest;
 import com.example.player.model.ControllerInfo;
 import com.example.player.model.PlayerBinding;
 import io.vertx.core.Vertx;
+import io.vertx.core.eventbus.EventBus;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
@@ -27,6 +28,7 @@ public class PlayerController implements HttpController {
     private final PlayerService playerService;
     private final HttpClient httpClient;
     private final String idpAuthMeUrl;
+    private final EventBus eventBus;
 
     public PlayerController(Vertx vertx) {
         this.playerService = new PlayerService();
@@ -34,6 +36,7 @@ public class PlayerController implements HttpController {
             .connectTimeout(Duration.ofSeconds(2))
             .build();
         this.idpAuthMeUrl = resolveIdpAuthMeUrl();
+        this.eventBus = vertx.eventBus();
     }
 
     @Override
@@ -117,10 +120,20 @@ public class PlayerController implements HttpController {
                     return;
                 }
 
+                var binding = result.result();
+                // Publish player status to MQTT topic for lobby updates
+                eventBus.publish("mqtt.player.status", new JsonObject()
+                    .put("playerId", binding.getUserId())
+                    .put("username", binding.getUsername())
+                    .put("controllerId", binding.getControllerId())
+                    .put("ready", binding.isReady())
+                    .put("disconnected", !binding.isConnected())
+                    .put("score", 0.0));
+
                 ctx.response()
                     .setStatusCode(200)
                     .putHeader("content-type", "application/json")
-                    .end(toBindingJson(result.result()).encode());
+                    .end(toBindingJson(binding).encode());
             });
         } catch (Throwable ex) {
             handleError(ctx, ex);
