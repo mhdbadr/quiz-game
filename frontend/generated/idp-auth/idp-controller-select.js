@@ -2,6 +2,8 @@ import { TOKEN_STORAGE_KEY } from "./idp-config.js";
 import { clearMyRfid, fetchMe, setMyRfid } from "./idp-client.js";
 const gameApiBase = `${window.location.origin}/api`.replace(/\/+$/, "");
 const SESSION_WEB_CONTROLLER_ID_KEY = "web_controller_id";
+const SESSION_BOUND_CONTROLLER_ID_KEY = "bound_controller_id";
+const SESSION_BOUND_CONTROLLER_TYPE_KEY = "bound_controller_type";
 const profileUsername = document.getElementById("profileUsername");
 const controllerErrorBox = document.getElementById("controllerError");
 const controllerSuccessBox = document.getElementById("controllerSuccess");
@@ -228,6 +230,10 @@ function applyExistingBinding(binding) {
         boundUserId: binding.userId,
     };
     bindingCompleted = true;
+    sessionStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, binding.controllerId);
+    sessionStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, binding.controllerType);
+    localStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, binding.controllerId);
+    localStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, binding.controllerType);
     updateSelectedControllerText();
     updateContinueState();
     updateBindButtonUi();
@@ -409,7 +415,12 @@ async function bindSelectedController() {
     });
     if (response.ok) {
         const boundControllerId = selectedController.controllerId;
+        const boundControllerType = selectedController.controllerType;
         bindingCompleted = true;
+        sessionStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, boundControllerId);
+        sessionStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, boundControllerType);
+        localStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, boundControllerId);
+        localStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, boundControllerType);
         updateSelectedControllerText();
         updateContinueState();
         setControllerBusy(false);
@@ -452,6 +463,10 @@ async function releaseBoundController() {
     }
     bindingCompleted = false;
     selectedController = null;
+    sessionStorage.removeItem(SESSION_BOUND_CONTROLLER_ID_KEY);
+    sessionStorage.removeItem(SESSION_BOUND_CONTROLLER_TYPE_KEY);
+    localStorage.removeItem(SESSION_BOUND_CONTROLLER_ID_KEY);
+    localStorage.removeItem(SESSION_BOUND_CONTROLLER_TYPE_KEY);
     updateSelectedControllerText();
     updateContinueState();
     updateBindButtonUi();
