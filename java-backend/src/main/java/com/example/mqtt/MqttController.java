@@ -177,16 +177,19 @@ public class MqttController {
             return;
         }
 
-        try {
-            // Register the controller using the PlayerService and log the registration details
-            var controller = playerService.registerController(controllerId, controllerType);
+        // Register the controller in the PlayerService and log the result
+        playerService.registerController(controllerId, controllerType, result -> {
+            if (result.failed()) {
+                logger.warn("Controller {} konnte nicht registriert werden: {}", controllerId, result.cause().getMessage());
+                return;
+            }
+
+            var controller = result.result();
             logger.info("Controller registriert: id={}, type={}, status={}",
                     controller.getControllerId(),
                     controller.getControllerType(),
                     controller.getStatus());
-        } catch (RuntimeException ex) {
-            logger.warn("Controller {} konnte nicht registriert werden: {}", controllerId, ex.getMessage());
-        }
+        });
     }
 
     // Handle controller pong messages received via MQTT
