@@ -175,9 +175,16 @@ public class PlayerService {
     }
 
     // Update the ready flag for the current player in the lobby.
-    public void updatePlayerReady(String userId, boolean ready) {
+    public boolean updatePlayerReady(String userId, boolean ready) {
         var normalizedUserId = requireNonBlank(userId, "userId is required");
-        playerRepository.updatePlayerReady(normalizedUserId, ready);
+        return playerRepository.updatePlayerReady(normalizedUserId, ready);
+    }
+
+    public Optional<PlayerBinding> updatePlayerReadyByControllerId(String controllerId, boolean ready) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        var binding = playerRepository.getBindingByControllerId(normalizedControllerId);
+        binding.ifPresent(playerBinding -> playerRepository.updatePlayerReady(playerBinding.getUserId(), ready));
+        return binding;
     }
 
     // Return all known controllers for MQTT heartbeat checks.
