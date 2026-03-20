@@ -1,54 +1,79 @@
 <!DOCTYPE html>
 <html lang="de">
-  <head>
+<head>
     <meta charset="UTF-8" />
-    <title>Game Controller</title>
+    <title>Quiz Web Controller</title>
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
     <script defer type="module" src="controller.js"></script>
     <link rel="stylesheet" href="controller.css" />
     <meta
-      name="viewport"
-      content="viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
+            name="viewport"
+            content="viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-  </head>
+</head>
 
-  <script src="/env.js"></script>
-  <script>
+<script src="env.js"></script>
+<script>
     console.log("MQTT_BROKER_URL: ", window.__ENV__.MQTT_BROKER_URL);
     console.log("MQTT_BROKER_PORT: ", window.__ENV__.MQTT_BROKER_PORT);
     console.log("MQTT_USERNAME: ", window.__ENV__.MQTT_USERNAME);
     console.log("MQTT_PASSWORD: ", window.__ENV__.MQTT_PASSWORD);
     console.log("MQTT_MESSAGE_PREFIX: ", window.__ENV__.MQTT_MESSAGE_PREFIX);
-  </script>
-  <body>
-    <h1>Webcontroller <small id="controllerId">(id)</small></h1>
-    <div class="lcd-display">
-      <div class="lcd-line"></div>
-      <div class="lcd-line"></div>
-      <div class="lcd-line"></div>
-    </div>
+</script>
+<body>
+<main class="controller-shell">
+    <header class="controller-header">
+        <div>
+            <p class="eyebrow">MQTT Web Controller</p>
+            <h1>Controller <small id="controllerId">(id)</small></h1>
+        </div>
+    </header>
 
-    <div class="controller-container">
-      <button
-        class="color-button green"
-        data-color="green"
-        data-tone="329"
-      ></button>
-      <button
-        class="color-button red"
-        data-color="red"
-        data-tone="261"
-      ></button>
-      <button
-        class="color-button yellow"
-        data-color="yellow"
-        data-tone="392"
-      ></button>
-      <button
-        class="color-button blue"
-        data-color="blue"
-        data-tone="195"
-      ></button>
-    </div>
-  </body>
+    <section class="info-grid">
+        <article class="info-card">
+            <span class="info-label">Player</span>
+            <strong id="playerName">Not bound</strong>
+        </article>
+        <article class="info-card">
+            <span class="info-label">Score</span>
+            <strong id="playerScore">0.0</strong>
+        </article>
+        <article class="info-card">
+            <span class="info-label">Status</span>
+            <strong id="gameState">WAITING</strong>
+        </article>
+    </section>
+
+    <section class="question-panel">
+        <div class="question-head">
+            <p class="question-meta" id="questionMeta">No active question</p>
+            <div class="timer-badge question-timer">
+                <span class="timer-icon" aria-hidden="true">&#128337;</span>
+                <span id="timer">30</span> Sekunden
+            </div>
+        </div>
+        <h2 id="questionText">Open this page, bind the controller in the frontend, and wait for the game to start.</h2>
+        <p id="statusText" class="status-text">Waiting for MQTT connection.</p>
+    </section>
+
+    <section class="controller-container">
+        <button class="answer-button answer-a" data-option="A" data-tone="329" type="button" disabled>
+            <span class="answer-key">A</span>
+            <span class="answer-text">Option A</span>
+        </button>
+        <button class="answer-button answer-b" data-option="B" data-tone="261" type="button" disabled>
+            <span class="answer-key">B</span>
+            <span class="answer-text">Option B</span>
+        </button>
+        <button class="answer-button answer-c" data-option="C" data-tone="392" type="button" disabled>
+            <span class="answer-key">C</span>
+            <span class="answer-text">Option C</span>
+        </button>
+        <button class="answer-button answer-d" data-option="D" data-tone="195" type="button" disabled>
+            <span class="answer-key">D</span>
+            <span class="answer-text">Option D</span>
+        </button>
+    </section>
+</main>
+</body>
 </html>

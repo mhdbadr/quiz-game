@@ -28,6 +28,8 @@ interface LobbyStatusResponse {
 const gameApiBase = `${window.location.origin}/api`.replace(/\/+$/, "");
 
 const SESSION_WEB_CONTROLLER_ID_KEY = "web_controller_id";
+const SESSION_BOUND_CONTROLLER_ID_KEY = "bound_controller_id";
+const SESSION_BOUND_CONTROLLER_TYPE_KEY = "bound_controller_type";
 
 const profileUsername = document.getElementById("profileUsername") as HTMLSpanElement | null;
 const controllerErrorBox = document.getElementById("controllerError") as HTMLDivElement | null;
@@ -64,7 +66,7 @@ function redirectToLogin(): void {
 }
 
 function redirectToLobby(): void {
-  window.location.href = "../index.html";
+  window.location.href = "../public/lobby.html";
 }
 
 function shouldRedirectToLogin(errorMessage: string): boolean {
@@ -309,6 +311,10 @@ function applyExistingBinding(binding: LobbyPlayerItem): void {
     boundUserId: binding.userId,
   };
   bindingCompleted = true;
+  sessionStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, binding.controllerId);
+  sessionStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, binding.controllerType);
+  localStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, binding.controllerId);
+  localStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, binding.controllerType);
   updateSelectedControllerText();
   updateContinueState();
   updateBindButtonUi();
@@ -520,7 +526,12 @@ async function bindSelectedController(): Promise<void> {
 
   if (response.ok) {
     const boundControllerId = selectedController.controllerId;
+    const boundControllerType = selectedController.controllerType;
     bindingCompleted = true;
+    sessionStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, boundControllerId);
+    sessionStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, boundControllerType);
+    localStorage.setItem(SESSION_BOUND_CONTROLLER_ID_KEY, boundControllerId);
+    localStorage.setItem(SESSION_BOUND_CONTROLLER_TYPE_KEY, boundControllerType);
     updateSelectedControllerText();
     updateContinueState();
     setControllerBusy(false);
@@ -568,6 +579,10 @@ async function releaseBoundController(): Promise<void> {
 
   bindingCompleted = false;
   selectedController = null;
+  sessionStorage.removeItem(SESSION_BOUND_CONTROLLER_ID_KEY);
+  sessionStorage.removeItem(SESSION_BOUND_CONTROLLER_TYPE_KEY);
+  localStorage.removeItem(SESSION_BOUND_CONTROLLER_ID_KEY);
+  localStorage.removeItem(SESSION_BOUND_CONTROLLER_TYPE_KEY);
   updateSelectedControllerText();
   updateContinueState();
   updateBindButtonUi();

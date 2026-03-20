@@ -65,6 +65,13 @@ public class GameService {
             WHERE id = ?
             """;
 
+    // mark the session as aborted when the host cancels the game before it finishes
+    private static final String ABORT_SESSION_SQL = """
+            UPDATE game_sessions
+            SET state = 'ABORTED', ended_at = NOW()
+            WHERE id = ?
+            """;
+
     // remove old result rows for the same session
     private static final String DELETE_SESSION_RESULTS_SQL = """
             DELETE FROM game_session_results
@@ -280,6 +287,26 @@ public class GameService {
                             .put("sessionId", sessionId)));
                 });
             });
+        });
+    }
+
+    // Mark the current game session as aborted when the host cancels the game before it finishes.
+    public void abortSession(Long sessionId, Handler<AsyncResult<JsonObject>> handler) {
+        if (sessionId == null) {
+            handler.handle(Future.failedFuture("Session-ID fehlt."));
+            return;
+        }
+
+        jdbcPool.preparedQuery(ABORT_SESSION_SQL).execute(Tuple.of(sessionId), query -> {
+            if (query.failed()) {
+                handler.handle(Future.failedFuture(query.cause()));
+                return;
+            }
+
+            handler.handle(Future.succeededFuture(new JsonObject()
+                    .put("message", "Spiel abgebrochen.")
+                    .put("state", "ABORTED")
+                    .put("sessionId", sessionId)));
         });
     }
 

@@ -1,12 +1,13 @@
 import { API_BASE, qs, readStorage, clearStorageKey, escapeHtml, fetchJson } from "./util.js";
 
 const GAME_API_BASE = `${API_BASE}/game`;
+const urlParams = new URLSearchParams(window.location.search);
 
 // Store the current player and the last finished session from local storage.
 const state = {
     playerName: readStorage("lobby.playerName") || "-",
     playerId: Number(readStorage("lobby.playerId") || 0),
-    sessionId: readStorage("game.lastSessionId"),
+    sessionId: urlParams.get("sessionId") || readStorage("game.lastSessionId"),
 };
 
 // References to the elements that are updated on the results page.
