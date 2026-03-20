@@ -2,8 +2,10 @@ package com.example.lobby;
 
 import com.example.database.DatabaseClient;
 import io.vertx.core.AsyncResult;
+import io.vertx.core.Vertx;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
+import io.vertx.core.eventbus.EventBus;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.jdbcclient.JDBCPool;
@@ -51,6 +53,7 @@ public class LobbyDbService {
     private static final int COUNTDOWN_SECONDS = 3;
 
     private final JDBCPool db;
+    private final EventBus eventBus;
     private volatile boolean idpBridgeSchemaChecked;
 
     // True while the 3 second countdown is running.
@@ -59,8 +62,9 @@ public class LobbyDbService {
     // Stores when the countdown ends, so the frontend can show remaining seconds.
     private long countdownEndTimeMs;
 
-    public LobbyDbService() {
+    public LobbyDbService(Vertx vertx) {
         this.db = DatabaseClient.getInstance();
+        this.eventBus = vertx.eventBus();
     }
 
     // The frontend needs the category names in a stable order.
@@ -363,6 +367,10 @@ public class LobbyDbService {
 
                         startSession(lobbyId, started -> {
                             clearCountdown();
+                            if (started.succeeded()) {
+                                eventBus.publish("game.session.started", new JsonObject()
+                                        .put("sessionId", lobbyId));
+                            }
                             handler.handle(Future.succeededFuture());
                         });
                     });

@@ -2,6 +2,7 @@ package com.example.lobby.DbHandler;
 
 import com.example.http.HttpResponseUtil;
 import com.example.lobby.LobbyDbService;
+import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import org.slf4j.Logger;
@@ -24,8 +25,8 @@ public class LobbyDbHandler {
     private final HttpClient httpClient;
     private final String idpAuthMeUrl;
 
-    public LobbyDbHandler() {
-        this.dbService = new LobbyDbService();
+    public LobbyDbHandler(Vertx vertx) {
+        this.dbService = new LobbyDbService(vertx);
         this.httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2))
             .build();

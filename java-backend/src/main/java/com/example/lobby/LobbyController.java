@@ -11,7 +11,7 @@ public class LobbyController implements HttpController {
     private final LobbyDbHandler dbHandler;
 
     public LobbyController(Vertx vertx) {
-        this.dbHandler = new LobbyDbHandler();
+        this.dbHandler = new LobbyDbHandler(vertx);
     }
 
     @Override
