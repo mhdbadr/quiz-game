@@ -119,6 +119,14 @@ public final class LobbySql {
             VALUES (?, ?, 0)
             """;
 
+    public static final String LEAVE_ACTIVE_SESSIONS_SQL = """
+            DELETE gsp
+            FROM game_session_players gsp
+            JOIN game_sessions gs ON gs.id = gsp.game_session_id
+            WHERE gsp.user_id = ?
+              AND gs.state IN ('LOBBY', 'COUNTDOWN', 'QUESTION', 'EVALUATION')
+            """;
+
     public static final String TOGGLE_READY_SQL = """
             UPDATE game_session_players
             SET is_ready = CASE WHEN is_ready = 1 THEN 0 ELSE 1 END
