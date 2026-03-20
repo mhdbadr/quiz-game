@@ -28,6 +28,10 @@ public final class MqttTopics {
         return getPrefix() + "controller/+/pong";
     }
 
+    public static String controllerDisconnectWildcard() {
+        return getPrefix() + "controller/+/disconnect";
+    }
+
     // Wildcard topic for subscribing to all player ready messages.
     public static String playerReadyWildcard() {
         return getPrefix() + "player/+/ready";
@@ -63,6 +67,10 @@ public final class MqttTopics {
      */
     public static String controllerPong(String controllerId) {
         return getPrefix() + "controller/" + controllerId + "/pong";
+    }
+
+    public static String controllerDisconnect(String controllerId) {
+        return getPrefix() + "controller/" + controllerId + "/disconnect";
     }
 
     /**
