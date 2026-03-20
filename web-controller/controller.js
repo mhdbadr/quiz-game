@@ -5,13 +5,33 @@ const controllerId = urlParams.get("id") || `web-${Math.random().toString(36).sl
 const initialPlayerId = urlParams.get("playerId") || "";
 const initialPlayerName = urlParams.get("playerName") || "Not bound";
 
+function resolveBrokerHost() {
+    const raw = String(window.__ENV__?.MQTT_BROKER_URL || "").trim();
+    if (!raw) {
+        return window.location.hostname;
+    }
+
+    const sanitized = raw
+        .replace(/^wss?:\/\//i, "")
+        .replace(/\/+$/, "")
+        .split(":")[0];
+
+    // "mosquitto" is only resolvable inside Docker network, not from browser on host.
+    if (sanitized === "mosquitto") {
+        return window.location.hostname;
+    }
+
+    return sanitized || window.location.hostname;
+}
+
 // MQTT configuration
 const MQTT_PORT = window.__ENV__?.MQTT_BROKER_PORT || "9001";
+const MQTT_BROKER_HOST = resolveBrokerHost();
 const MQTT_USERNAME = window.__ENV__?.MQTT_USERNAME || "";
 const MQTT_PASSWORD = window.__ENV__?.MQTT_PASSWORD || "";
 const MQTT_PREFIX = normalizeTopicPrefix(window.__ENV__?.MQTT_MESSAGE_PREFIX || "group-20/");
 const MQTT_PROTOCOL = window.location.protocol === "https:" ? "wss" : "ws";
-const MQTT_URL = `${MQTT_PROTOCOL}://${window.location.hostname}:${MQTT_PORT}`;
+const MQTT_URL = `${MQTT_PROTOCOL}://${MQTT_BROKER_HOST}:${MQTT_PORT}`;
 
 // UI elements
 const ui = {
@@ -19,6 +39,8 @@ const ui = {
     playerName: qs("#playerName"),
     playerScore: qs("#playerScore"),
     gameState: qs("#gameState"),
+    readyState: qs("#readyState"),
+    readyToggleButton: qs("#readyToggleButton"),
     timer: qs("#timer"),
     questionMeta: qs("#questionMeta"),
     questionText: qs("#questionText"),
@@ -44,6 +66,7 @@ const state = {
     timerId: null,
     secondsLeft: 30,
     hasAnsweredCurrentQuestion: false,
+    ready: false,
     evaluatedQuestionIds: new Set(),
     subscribedPlayerId: "",
 };
@@ -57,6 +80,7 @@ function initializeController() {
     registerPageLifecycle();
     connectMqtt();
     bindAnswerButtons();
+    bindReadyToggle();
 }
 
 // Render static data such as controller ID and initial player info.
@@ -66,6 +90,7 @@ function renderStaticData() {
     ui.playerScore.textContent = formatScore(state.score);
     ui.gameState.textContent = "WAITING";
     ui.timer.textContent = "30";
+    renderReadyState();
 }
 
 // Connect to the MQTT broker and set up event handlers for connection, messages, and errors.
@@ -89,6 +114,7 @@ function connectMqtt() {
         subscribeToTopics();
         publishControllerRegister();
         setWaitingState("Connected. Waiting for the game to start.");
+        updateReadyToggleAvailability();
     });
 
     client.on("reconnect", () => {
@@ -99,6 +125,7 @@ function connectMqtt() {
     client.on("close", () => {
         ui.gameState.textContent = "OFFLINE";
         setStatus("MQTT connection closed.");
+        updateReadyToggleAvailability();
     });
 
     client.on("error", (error) => {
@@ -120,6 +147,7 @@ function subscribeToTopics() {
         topicGameQuestion(),
         topicGameEnd(),
         topicControllerPing(state.controllerId),
+        topicControllerMessage(state.controllerId),
     ];
 
     if (state.playerId) {
@@ -157,6 +185,11 @@ function subscribeToPlayerTopics(playerId) {
 function handleMqttMessage(topic, payload) {
     if (topic === topicControllerPing(state.controllerId)) {
         publishControllerPong(payload);
+        return;
+    }
+
+    if (topic === topicControllerMessage(state.controllerId)) {
+        handleControllerMessage(payload);
         return;
     }
 
@@ -273,6 +306,7 @@ function handlePlayerStatus(payload) {
     if (payload.playerId) {
         state.playerId = String(payload.playerId);
         subscribeToPlayerTopics(state.playerId);
+        updateReadyToggleAvailability();
     }
 
     if (payload.username) {
@@ -288,10 +322,30 @@ function handlePlayerStatus(payload) {
     if (payload.disconnected) {
         setErrorState("Controller is disconnected.");
     }
+
+    if (typeof payload.ready === "boolean") {
+        state.ready = payload.ready;
+        renderReadyState();
+    }
 }
 
 // Handle the result of the player's answer after evaluation.
 function handlePlayerResult(payload) { state.pendingResult = payload; }
+
+function handleControllerMessage(payload) {
+    const level = String(payload.level || "").toLowerCase();
+    const message = String(payload.message || "").trim();
+    if (!message) {
+        return;
+    }
+
+    if (level === "error" || level === "warn") {
+        setErrorState(message);
+        return;
+    }
+
+    setStatus(message);
+}
 
 // End the game and redirect to the results page with the session ID as a query parameter.
 function handleGameEnd(payload) {
@@ -312,6 +366,48 @@ function bindAnswerButtons() {
     for (const button of ui.answerButtons) {
         button.addEventListener("click", () => submitAnswer(button.dataset.option || ""));
     }
+}
+
+function bindReadyToggle() {
+    if (!ui.readyToggleButton) {
+        return;
+    }
+
+    ui.readyToggleButton.addEventListener("click", () => toggleReady());
+    updateReadyToggleAvailability();
+}
+
+function toggleReady() {
+    if (!state.playerId) {
+        setErrorState("No player is currently bound.");
+        return;
+    }
+
+    const nextReady = !state.ready;
+    publishPlayerReady(nextReady);
+}
+
+function publishPlayerReady(ready) {
+    if (!state.mqttClient || !state.playerId) {
+        return;
+    }
+
+    const payload = JSON.stringify({
+        ready,
+        controllerId: state.controllerId,
+    });
+
+    state.mqttClient.publish(topicPlayerReady(state.playerId), payload, { qos: 1 }, (error) => {
+        if (error) {
+            console.error("MQTT ready publish failed", error);
+            setErrorState("Ready status could not be sent.");
+            return;
+        }
+
+        state.ready = ready;
+        renderReadyState();
+        setStatus(ready ? "You are ready." : "You are not ready.");
+    });
 }
 
 // Submit the selected answer to the backend via MQTT, including the response time
@@ -528,6 +624,28 @@ function enableAnswerButtons() {
     }
 }
 
+function updateReadyToggleAvailability() {
+    if (!ui.readyToggleButton) {
+        return;
+    }
+
+    const hasClient = Boolean(state.mqttClient && state.mqttClient.connected);
+    ui.readyToggleButton.disabled = !hasClient || !state.playerId;
+}
+
+function renderReadyState() {
+    if (ui.readyState) {
+        ui.readyState.textContent = state.ready ? "READY" : "NOT READY";
+    }
+
+    if (!ui.readyToggleButton) {
+        return;
+    }
+
+    ui.readyToggleButton.textContent = state.ready ? "Set Not Ready" : "Set Ready";
+    ui.readyToggleButton.classList.toggle("is-ready", state.ready);
+}
+
 // Set the UI to a waiting state with a specific message, and reset question-related UI elements.
 function setWaitingState(message) {
     ui.questionMeta.textContent = "No active question";
@@ -535,6 +653,7 @@ function setWaitingState(message) {
     ui.timer.textContent = "30";
     resetQuestionButtons();
     setStatus(message);
+    updateReadyToggleAvailability();
 }
 
 // Set the status message displayed to the player in the UI.
@@ -552,6 +671,7 @@ function setStatus(message, tone = "") {
 function setErrorState(message) {
     ui.gameState.textContent = "ERROR";
     setStatus(message);
+    updateReadyToggleAvailability();
 }
 
 // When the page closes, behave like a logout on the gameplay side:
@@ -577,8 +697,14 @@ function topicControllerPong(id) { return buildTopic(MQTT_PREFIX, "controller", 
 // This topic is used by the controller to tell the backend that the page was closed.
 function topicControllerDisconnect(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "disconnect"); }
 
+// This topic is used by the backend to push small controller-local messages.
+function topicControllerMessage(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "message"); }
+
 // This topic is used by the backend to send updates about the player's status to the frontend
 function topicPlayerStatus(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "status"); }
+
+// This topic is used by the controller to toggle ready/not-ready.
+function topicPlayerReady(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "ready"); }
 
 // This topic is used by the frontend to send the player's answer to the backend
 function topicPlayerAnswer(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "answer"); }
