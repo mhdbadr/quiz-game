@@ -189,6 +189,16 @@ public class MqttController {
                     controller.getControllerId(),
                     controller.getControllerType(),
                     controller.getStatus());
+
+            // After registering the controller, publish the status of the bound player to MQTT clients
+            playerService.getBindingByControllerId(controllerId).ifPresent(binding ->
+                    eventBus.publish("mqtt.player.status", new JsonObject()
+                            .put("playerId", binding.getUserId())
+                            .put("username", binding.getUsername())
+                            .put("controllerId", binding.getControllerId())
+                            .put("ready", binding.isReady())
+                            .put("disconnected", !binding.isConnected())
+                            .put("score", 0.0)));
         });
     }
 
@@ -232,6 +242,17 @@ public class MqttController {
             // Update the ready flag of the bound player
             playerService.updatePlayerReady(playerId, ready);
             logger.info("Ready-Status gesetzt: playerId={}, ready={}", playerId, ready);
+            // After updating the ready status, publish the updated status of the player to MQTT clients
+            playerService.getActiveLobbyPlayers().stream()
+                    .filter(binding -> playerId.equals(binding.getUserId()))
+                    .findFirst()
+                    .ifPresent(binding -> eventBus.publish("mqtt.player.status", new JsonObject()
+                            .put("playerId", binding.getUserId())
+                            .put("username", binding.getUsername())
+                            .put("controllerId", binding.getControllerId())
+                            .put("ready", binding.isReady())
+                            .put("disconnected", !binding.isConnected())
+                            .put("score", 0.0)));
             eventBus.publish("game.ready.changed", new JsonObject()
                     .put("playerId", playerId)
                     .put("ready", ready));
