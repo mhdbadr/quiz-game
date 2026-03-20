@@ -1,27 +1,19 @@
-import { escapeHtml, fetchJson, postJson, qs } from "./util.js";
+import { buildTopic, formatScore, normalizeTopicPrefix, parseJsonPayload, qs } from "./util.js";
 
-// set Game API base path and constants
-const GAME_API_BASE = "/api/game";
-const ANSWER_TIME_SECONDS = 30;
-const RESULT_TIME_MS = 1000;
-const QUESTION_RETRY_MS = 1000;
-
-// Extract the player ID and name from the query parameters for this controller instance
 const urlParams = new URLSearchParams(window.location.search);
-const playerId = Number(urlParams.get("playerId") || "0");
+const controllerId = urlParams.get("id") || `web-${Math.random().toString(36).slice(2, 10)}`;
+const initialPlayerId = urlParams.get("playerId") || "";
+const initialPlayerName = urlParams.get("playerName") || "Not bound";
 
-// Local state variables to track the current question, selection, timers, and score.
-let currentQuestion = null;
-let selectedKey = null;
-let questionStartMs = 0;
-let selectedResponseTimeMs = null;
-let questionTimer = null;
-let resultTimer = null;
-let waitingTimer = null;
-let isLocked = false;
-let totalScore = 0;
+// MQTT configuration
+const MQTT_PORT = window.__ENV__?.MQTT_BROKER_PORT || "9001";
+const MQTT_USERNAME = window.__ENV__?.MQTT_USERNAME || "";
+const MQTT_PASSWORD = window.__ENV__?.MQTT_PASSWORD || "";
+const MQTT_PREFIX = normalizeTopicPrefix(window.__ENV__?.MQTT_MESSAGE_PREFIX || "group-20/");
+const MQTT_PROTOCOL = window.location.protocol === "https:" ? "wss" : "ws";
+const MQTT_URL = `${MQTT_PROTOCOL}://${window.location.hostname}:${MQTT_PORT}`;
 
-// Cache references to all relevant UI elements for later updates.
+// UI elements
 const ui = {
     controllerId: qs("#controllerId"),
     playerName: qs("#playerName"),
@@ -34,257 +26,541 @@ const ui = {
     answerButtons: Array.from(document.querySelectorAll(".answer-button")),
 };
 
-// Initialize the controller page and immediately wait for the first question.
-initializePage().catch(showLoadError);
+// Application state
+const state = {
+    mqttClient: null,
+    controllerId,
+    playerId: initialPlayerId,
+    playerName: initialPlayerName,
+    score: 0,
+    sessionId: 0,
+    totalQuestions: 0,
+    currentQuestion: null,
+    pendingResult: null,
+    pendingEvaluation: false,
+    queuedQuestion: null,
+    questionStartedAt: 0,
+    questionDeadlineAt: 0,
+    timerId: null,
+    secondsLeft: 30,
+    hasAnsweredCurrentQuestion: false,
+    evaluatedQuestionIds: new Set(),
+    subscribedPlayerId: "",
+};
 
+initializeController();
 
-async function initializePage() {
-    showHeaderData();
+// Initialize the controller by rendering static data, connecting to MQTT, and setting up event handlers.
+function initializeController() {
+    renderStaticData();
+    setWaitingState("Waiting for MQTT connection.");
+    connectMqtt();
+    bindAnswerButtons();
+}
+
+// Render static data such as controller ID and initial player info.
+function renderStaticData() {
+    ui.controllerId.textContent = state.controllerId;
+    ui.playerName.textContent = state.playerName;
+    ui.playerScore.textContent = formatScore(state.score);
     ui.gameState.textContent = "WAITING";
-    ui.timer.textContent = String(ANSWER_TIME_SECONDS);
-
-    await waitForQuestion();
+    ui.timer.textContent = "30";
 }
 
-// The header data is static for the whole session, so it can be set once at the beginning.
-function showHeaderData() {
-    // The web controller on port 81 cannot rely on port 80 localStorage,
-    // so the binding data is passed via query parameters.
-    const playerName = urlParams.get("playerName") || "Spieler";
-    const controllerId = urlParams.get("id") || "web-controller";
-
-    ui.playerName.textContent = playerName;
-    ui.controllerId.textContent = controllerId;
-    totalScore = 0;
-    ui.playerScore.textContent = formatPoints(totalScore);
-}
-
-async function waitForQuestion() {
-    // Keep polling until the game has actually produced the first active question.
-    clearAsyncState();
-    setWaitingState("Warte auf die erste Frage...");
-
-    try {
-        const question = await fetchJson(`${GAME_API_BASE}/current-question`);
-        renderQuestion(question);
-    } catch (_error) {
-        waitingTimer = window.setTimeout(waitForQuestion, QUESTION_RETRY_MS);
-    }
-}
-
-function showLoadError(error) {
-    // in case the initial question load or any subsequent one fails,
-    // show an error and keep retrying until it succeeds or the game finishes.
-    setWaitingState(error.message || "Frage konnte nicht geladen werden.");
-}
-
-function setWaitingState(message) {
-    // Reset the controller while no active question exists yet.
-    ui.gameState.textContent = "WAITING";
-    ui.timer.textContent = String(ANSWER_TIME_SECONDS);
-    ui.questionMeta.textContent = "No active question";
-    ui.questionText.textContent = "Warte auf Spielstart...";
-    setStatusMessage(message);
-    ui.answerButtons.forEach((button) => {
-        button.disabled = true;
-        button.classList.remove("is-selected", "is-correct", "is-wrong");
-        const text = button.querySelector(".answer-text");
-        if (text) {
-            text.textContent = `Option ${button.dataset.option || ""}`;
-        }
-    });
-}
-
-function renderQuestion(question) {
-    // A new question always resets the local selection and timer state.
-    currentQuestion = question;
-    selectedKey = null;
-    selectedResponseTimeMs = null;
-    isLocked = false;
-    questionStartMs = Date.now();
-
-    clearAsyncState();
-
-    ui.gameState.textContent = "QUESTION";
-    ui.timer.textContent = String(Number(question.remainingSeconds || ANSWER_TIME_SECONDS));
-    ui.questionMeta.textContent = `Frage ${question.questionIndex}/${question.totalQuestions} | Kategorie: ${question.category} | Schwierigkeit: ${question.difficulty}`;
-    ui.questionText.textContent = question.questionText;
-    setStatusMessage("Waehle eine Antwort auf deinem Controller aus.");
-
-    ui.answerButtons.forEach((button, index) => {
-        const answer = question.answers[index];
-        const key = answer?.key || button.dataset.option || String.fromCharCode(65 + index);
-        const text = button.querySelector(".answer-text");
-
-        button.dataset.key = key;
-        button.disabled = false;
-        button.classList.remove("is-selected", "is-correct", "is-wrong");
-        if (text) {
-            text.textContent = answer?.text || `Option ${key}`;
-        }
-
-        button.onclick = () => selectAnswer(button, key);
-    });
-
-    startQuestionTimer(Number(question.remainingSeconds || ANSWER_TIME_SECONDS));
-}
-
-// Select an answer for the current question and submit it
-function selectAnswer(button, key) {
-    if (isLocked) return;
-
-    selectedKey = key;
-    // Store the click time now so scoring uses the actual reaction time,
-    // not the moment when the countdown reaches zero.
-    selectedResponseTimeMs = Math.min(Date.now() - questionStartMs, ANSWER_TIME_SECONDS * 1000);
-    isLocked = true;
-
-    ui.answerButtons.forEach((item) => {
-        item.disabled = true;
-        item.classList.remove("is-selected");
-    });
-
-    button.classList.add("is-selected");
-    setStatusMessage(`Antwort ${escapeHtml(key)} ausgewaehlt. Warte auf die Auswertung.`);
-}
-
-function startQuestionTimer(seconds) {
-    // The timer drives the end of the answering phase for the current question.
-    let remaining = seconds;
-    ui.timer.textContent = String(remaining);
-
-    questionTimer = window.setInterval(async () => {
-        remaining = Math.max(remaining - 1, 0);
-        ui.timer.textContent = String(remaining);
-
-        if (remaining > 0) {
-            return;
-        }
-
-        window.clearInterval(questionTimer);
-        questionTimer = null;
-        isLocked = true;
-
-        try {
-            const result = await submitAnswer();
-            renderResult(result);
-        } catch (error) {
-            setStatusMessage(error.message || "Antwort konnte nicht bewertet werden.");
-        }
-    }, 1000);
-}
-
-async function submitAnswer() {
-    // If the player did not click anything, submit the full timeout window.
-    const measuredResponseTimeMs = selectedResponseTimeMs == null
-        ? ANSWER_TIME_SECONDS * 1000
-        : selectedResponseTimeMs;
-
-    return postJson(`${GAME_API_BASE}/answer`, {
-        userId: playerId,
-        questionId: currentQuestion?.questionId,
-        selectedOption: selectedKey,
-        responseTimeMs: measuredResponseTimeMs,
-    });
-}
-
-function renderResult(result) {
-    // Mark the correct answer and, if applicable, the wrong selected one.
-    ui.answerButtons.forEach((button) => {
-        const key = button.dataset.key;
-        button.disabled = true;
-
-        if (key === result.correctOption) {
-            button.classList.add("is-correct");
-        } else if (result.selectedOption && key === result.selectedOption) {
-            button.classList.add("is-wrong");
-        }
-    });
-
-    if (result.correct) {
-        // Keep the visible score as the running total across the round.
-        totalScore += Number(result.points || 0);
-        ui.playerScore.textContent = formatPoints(totalScore);
-        setStatusMessage(`Richtig. +${result.points} Punkte.`, "correct");
-    } else if (result.selectedOption) {
-        setStatusMessage(`Falsch. Richtige Antwort: ${result.correctOption}.`, "wrong");
-    } else {
-        setStatusMessage(`Zeit abgelaufen. Richtige Antwort: ${result.correctOption}.`, "wrong");
-    }
-
-    if (isLastQuestion()) {
-        resultTimer = window.setTimeout(finishGame, RESULT_TIME_MS);
+// Connect to the MQTT broker and set up event handlers for connection, messages, and errors.
+function connectMqtt() {
+    if (!window.mqtt) {
+        setErrorState("MQTT library is missing.");
         return;
     }
 
-    // Show the result briefly before moving on to the next question.
-    resultTimer = window.setTimeout(loadNextQuestion, RESULT_TIME_MS);
+    const client = window.mqtt.connect(MQTT_URL, {
+        username: MQTT_USERNAME,
+        password: MQTT_PASSWORD,
+        reconnectPeriod: 2000,
+        clean: true,
+        connectTimeout: 10_000,
+    });
+
+    state.mqttClient = client;
+
+    client.on("connect", () => {
+        subscribeToTopics();
+        publishControllerRegister();
+        setWaitingState("Connected. Waiting for the game to start.");
+    });
+
+    client.on("reconnect", () => {
+        ui.gameState.textContent = "RECONNECTING";
+        setStatus("Reconnecting to MQTT broker...");
+    });
+
+    client.on("close", () => {
+        ui.gameState.textContent = "OFFLINE";
+        setStatus("MQTT connection closed.");
+    });
+
+    client.on("error", (error) => {
+        console.error("MQTT error", error);
+        setErrorState("MQTT connection failed.");
+    });
+
+    client.on("message", (topic, payloadBuffer) => {
+        const payload = parseJsonPayload(payloadBuffer);
+        handleMqttMessage(topic, payload);
+    });
 }
 
-async function loadNextQuestion() {
-    ui.gameState.textContent = "LOADING";
-    setStatusMessage("Naechste Frage wird geladen.");
+// Subscribe to all relevant MQTT topics for game state and player updates.
+function subscribeToTopics() {
+    const topics = [
+        topicGameState(),
+        topicGameCountdown(),
+        topicGameQuestion(),
+        topicGameEnd(),
+        topicControllerPing(state.controllerId),
+    ];
 
-    try {
-        const nextQuestion = await postJson(`${GAME_API_BASE}/next-question`, {});
-        renderQuestion(nextQuestion);
-    } catch (error) {
-        const message = String(error?.message || "");
-        // Some sessions end with no next active question available anymore.
-        // In that case finish the round instead of leaving the controller stuck.
-        if (message.includes("Keine aktive Frage gefunden")) {
-            finishGame();
+    if (state.playerId) {
+        topics.push(topicPlayerStatus(state.playerId));
+        topics.push(topicPlayerResult(state.playerId));
+        state.subscribedPlayerId = state.playerId;
+    }
+
+    state.mqttClient.subscribe(topics, { qos: 1 }, (error) => {
+        if (error) {
+            console.error("MQTT subscribe failed", error);
+            setErrorState("Could not subscribe to MQTT topics.");
+        }
+    });
+}
+
+// Subscribe to player-specific topics when the player ID is received or updated.
+function subscribeToPlayerTopics(playerId) {
+    if (!playerId || playerId === state.subscribedPlayerId) {
+        return;
+    }
+
+    const topics = [topicPlayerStatus(playerId), topicPlayerResult(playerId)];
+    state.mqttClient.subscribe(topics, { qos: 1 }, (error) => {
+        if (error) {
+            console.error("Player topic subscribe failed", error);
             return;
         }
 
-        setStatusMessage(message || "Naechste Frage konnte nicht geladen werden.");
+        state.subscribedPlayerId = playerId;
+    });
+}
+
+// Handle incoming MQTT messages based on their topic and route them to the appropriate handler functions.
+function handleMqttMessage(topic, payload) {
+    if (topic === topicControllerPing(state.controllerId)) {
+        publishControllerPong(payload);
+        return;
+    }
+
+    if (topic === topicGameState()) {
+        handleGameState(payload);
+        return;
+    }
+
+    if (topic === topicGameCountdown()) {
+        handleCountdown(payload);
+        return;
+    }
+
+    if (topic === topicGameQuestion()) {
+        handleQuestion(payload);
+        return;
+    }
+
+    if (topic === topicGameEnd()) {
+        handleGameEnd(payload);
+        return;
+    }
+
+    if (state.playerId && topic === topicPlayerStatus(state.playerId)) {
+        handlePlayerStatus(payload);
+        return;
+    }
+
+    if (state.playerId && topic === topicPlayerResult(state.playerId)) {
+        handlePlayerResult(payload);
     }
 }
 
-// The game is over when the current question .
-function isLastQuestion() {
-    return Boolean(currentQuestion && currentQuestion.questionIndex >= currentQuestion.totalQuestions);
-}
+// Handle game state updates such as lobby, countdown, question, evaluation, and end states, and update the UI.
+function handleGameState(payload) {
+    const gameState = String(payload.state || "WAITING").toUpperCase();
+    ui.gameState.textContent = gameState;
+    state.sessionId = Number(payload.sessionId || state.sessionId || 0);
+    state.totalQuestions = Number(payload.totalQuestions || state.totalQuestions || 0);
 
-async function finishGame() {
-    // Finish the current round and redirect to the shared results page on port 80.
-    ui.gameState.textContent = "FINISHED";
-    setStatusMessage("Spiel wird beendet.");
+    if (gameState === "LOBBY") {
+        stopQuestionTimer();
+        resetQuestionButtons();
+        setWaitingState("Waiting for the game to start.");
+        return;
+    }
 
-    try {
-        const result = await postJson(`${GAME_API_BASE}/finish`, {
-            sessionId: currentQuestion?.sessionId,
-        });
-        const sessionId = String(result.sessionId || currentQuestion?.sessionId || "");
-        window.location.href = `http://${window.location.hostname}/public/results.html?sessionId=${encodeURIComponent(sessionId)}`;
-    } catch (error) {
-        setStatusMessage(error.message || "Spiel konnte nicht beendet werden.");
+    if (gameState === "COUNTDOWN") {
+        stopQuestionTimer();
+        disableAnswerButtons();
+        setStatus("Game starts soon.");
+        return;
+    }
+
+    if (gameState === "EVALUATION") {
+        if (state.currentQuestion && state.secondsLeft > 0) {
+            state.pendingEvaluation = true;
+            return;
+        }
+
+        stopQuestionTimer();
+        ui.timer.textContent = "0";
+        disableAnswerButtons();
+        if (state.pendingResult) {
+            applyPendingResult();
+        } else if (!state.hasAnsweredCurrentQuestion && state.currentQuestion) {
+            markTimeoutFeedback();
+        }
+        return;
+    }
+
+    if (gameState === "END") {
+        stopQuestionTimer();
+        setStatus("Game finished. Loading results...");
     }
 }
 
-// Clear all pending timers before entering a new controller state.
-function clearAsyncState() {
-    window.clearInterval(questionTimer);
-    window.clearTimeout(resultTimer);
-    window.clearTimeout(waitingTimer);
-    questionTimer = null;
-    resultTimer = null;
-    waitingTimer = null;
+// Handle countdown updates before the game starts and update the timer and status accordingly.
+function handleCountdown(payload) {
+    const secondsLeft = Number(payload.secondsLeft || 0);
+    ui.gameState.textContent = "COUNTDOWN";
+    ui.timer.textContent = String(Math.max(secondsLeft, 0));
+    setStatus(`Game starts in ${secondsLeft} second${secondsLeft === 1 ? "" : "s"}.`);
 }
 
-// Set a status message below the question
-function setStatusMessage(message, type = "") {
-    ui.statusText.textContent = message;
-    ui.statusText.classList.remove("is-correct", "is-wrong");
+// Handle new question payloads, update the current question state, and render the question and answer options on the UI.
+function handleQuestion(payload) {
+    if (state.currentQuestion && state.secondsLeft > 0) {
+        state.queuedQuestion = payload;
+        return;
+    }
 
-    if (type === "correct") {
-        ui.statusText.classList.add("is-correct");
-    } else if (type === "wrong") {
-        ui.statusText.classList.add("is-wrong");
+    state.currentQuestion = payload;
+    state.pendingResult = null;
+    state.pendingEvaluation = false;
+    state.queuedQuestion = null;
+    state.sessionId = Number(payload.sessionId || state.sessionId || 0);
+    state.totalQuestions = Number(payload.totalQuestions || state.totalQuestions || 0);
+    state.questionStartedAt = Date.now();
+    state.questionDeadlineAt = Number(payload.questionEndsAt || 0) || (state.questionStartedAt + (Number(payload.remainingSeconds || 30) * 1000));
+    state.secondsLeft = Number(payload.remainingSeconds || 30);
+    state.hasAnsweredCurrentQuestion = false;
+
+    ui.gameState.textContent = "QUESTION";
+    ui.questionMeta.textContent = `Question ${Number(payload.questionIndex || 0)}/${Number(payload.totalQuestions || 0)} | Category: ${payload.category || "-"} | Difficulty: ${payload.difficulty || "-"}`;
+    ui.questionText.textContent = payload.questionText || "No active question.";
+    setStatus("Choose one answer.");
+    renderAnswerOptions(Array.isArray(payload.answers) ? payload.answers : []);
+    startQuestionTimer(state.secondsLeft);
+}
+
+// Handle player status updates such as player ID, name, score, and disconnection status, and update the UI.
+function handlePlayerStatus(payload) {
+    if (payload.playerId) {
+        state.playerId = String(payload.playerId);
+        subscribeToPlayerTopics(state.playerId);
+    }
+
+    if (payload.username) {
+        state.playerName = String(payload.username);
+        ui.playerName.textContent = state.playerName;
+    }
+
+    if (typeof payload.score === "number") {
+        state.score = Number(payload.score || 0);
+        ui.playerScore.textContent = formatScore(state.score);
+    }
+
+    if (payload.disconnected) {
+        setErrorState("Controller is disconnected.");
     }
 }
 
-// Format points to always show two decimals
-function formatPoints(points) {
-    return Number(points || 0).toFixed(2);
+// Handle the result of the player's answer after evaluation.
+function handlePlayerResult(payload) { state.pendingResult = payload; }
+
+// End the game and redirect to the results page with the session ID as a query parameter.
+function handleGameEnd(payload) {
+    stopQuestionTimer();
+    const sessionId = Number(payload.sessionId || state.sessionId || 0);
+    if (!sessionId) {
+        setErrorState("Game ended without a session id.");
+        return;
+    }
+
+    const resultsUrl = new URL(`http://${window.location.hostname}/public/results.html`);
+    resultsUrl.searchParams.set("sessionId", String(sessionId));
+    window.location.href = resultsUrl.toString();
 }
+
+// Bind click event listeners to the answer buttons to submit the selected answer when clicked.
+function bindAnswerButtons() {
+    for (const button of ui.answerButtons) {
+        button.addEventListener("click", () => submitAnswer(button.dataset.option || ""));
+    }
+}
+
+// Submit the selected answer to the backend via MQTT, including the response time
+function submitAnswer(selectedOption) {
+    if (!state.mqttClient || !state.currentQuestion || !state.playerId || state.hasAnsweredCurrentQuestion) {
+        return;
+    }
+
+    const responseTimeMs = Math.max(Date.now() - state.questionStartedAt, 0);
+    const payload = {
+        questionId: Number(state.currentQuestion.questionId || 0),
+        selectedOption,
+        responseTimeMs,
+    };
+
+    state.hasAnsweredCurrentQuestion = true;
+    markSelectedAnswer(selectedOption);
+    disableAnswerButtons();
+    setStatus("Answer submitted. Waiting for result...");
+
+    state.mqttClient.publish(
+        topicPlayerAnswer(state.playerId),
+        JSON.stringify(payload),
+        { qos: 1 },
+        (error) => {
+            if (error) {
+                console.error("MQTT answer publish failed", error);
+                state.hasAnsweredCurrentQuestion = false;
+                enableAnswerButtons();
+                setErrorState("Answer could not be sent.");
+            }
+        }
+    );
+}
+
+// Publish a registration message to the backend to let it know this controller is active and ready to receive messages.
+function publishControllerRegister() {
+    const payload = JSON.stringify({ controllerType: "WEB" });
+    state.mqttClient.publish(topicControllerRegister(state.controllerId), payload, { qos: 1 }, (error) => {
+        if (error) {
+            console.error("MQTT register publish failed", error);
+            setErrorState("Controller registration failed.");
+        }
+    });
+}
+
+// Publish a pong response to the backend when it pings the controller to check if it's still active.
+function publishControllerPong(payload) {
+    const response = {
+        requestId: payload.requestId || "",
+        kind: payload.kind || "heartbeat",
+        ts: Date.now(),
+    };
+
+    state.mqttClient.publish(topicControllerPong(state.controllerId), JSON.stringify(response), { qos: 0 });
+}
+
+// Render the answer options on the UI based on the current question's answers, and enable the buttons for interaction.
+function renderAnswerOptions(answers) {
+    const answersByKey = new Map(
+        answers.map((answer) => [String(answer.key || "").toUpperCase(), String(answer.text || "")])
+    );
+
+    for (const button of ui.answerButtons) {
+        const optionKey = String(button.dataset.option || "").toUpperCase();
+        const answerText = button.querySelector(".answer-text");
+
+        button.disabled = false;
+        button.classList.remove("selected", "correct", "wrong", "timeout");
+        if (answerText) {
+            answerText.textContent = answersByKey.get(optionKey) || `Option ${optionKey}`;
+        }
+    }
+}
+
+// Render feedback for the player's answer after evaluation
+function renderAnswerFeedback(payload) {
+    const selectedOption = String(payload.selectedOption || "").toUpperCase();
+    const correctOption = String(payload.correctOption || "").toUpperCase();
+    const wasCorrect = Boolean(payload.correct);
+
+    for (const button of ui.answerButtons) {
+        const optionKey = String(button.dataset.option || "").toUpperCase();
+        button.classList.remove("selected", "wrong", "correct", "timeout");
+
+        if (optionKey === correctOption) {
+            button.classList.add("correct");
+            continue;
+        }
+
+        if (optionKey === selectedOption && !wasCorrect) {
+            button.classList.add("wrong");
+        }
+    }
+
+    if (wasCorrect) {
+        setStatus(`Correct. +${formatScore(payload.points || 0)} points`);
+    } else if (selectedOption) {
+        setStatus(`Wrong. Correct answer: ${correctOption}`);
+    } else {
+        setStatus("Time is over.");
+    }
+}
+
+// Apply the pending result of the player's answer after evaluation, update the score, and render feedback on the UI.
+function applyPendingResult() {
+    const payload = state.pendingResult;
+    if (!payload) {
+        return;
+    }
+
+    const questionId = Number(payload.questionId || 0);
+    if (questionId && !state.evaluatedQuestionIds.has(questionId)) {
+        state.score += Number(payload.points || 0);
+        state.evaluatedQuestionIds.add(questionId);
+        ui.playerScore.textContent = formatScore(state.score);
+    }
+
+    renderAnswerFeedback(payload);
+    state.pendingResult = null;
+}
+
+// Mark the answer buttons with a timeout class.
+function markTimeoutFeedback() {
+    for (const button of ui.answerButtons) {
+        button.classList.add("timeout");
+    }
+    setStatus("Time is over.");
+}
+
+// Mark the selected answer button with a selected class, and unmark any previously selected button.
+function markSelectedAnswer(selectedOption) {
+    for (const button of ui.answerButtons) {
+        const optionKey = String(button.dataset.option || "").toUpperCase();
+        button.classList.toggle("selected", optionKey === selectedOption);
+    }
+}
+
+// Start the question timer, update the UI every second, and handle timeout when the timer reaches zero.
+function startQuestionTimer(seconds) {
+    stopQuestionTimer();
+    state.secondsLeft = Math.max(Number(seconds || 30), 0);
+    ui.timer.textContent = String(state.secondsLeft);
+
+    state.timerId = window.setInterval(() => {
+        const remainingMs = Math.max(state.questionDeadlineAt - Date.now(), 0);
+        state.secondsLeft = Math.ceil(remainingMs / 1000);
+        ui.timer.textContent = String(state.secondsLeft);
+
+        if (state.secondsLeft === 0) {
+            stopQuestionTimer();
+            disableAnswerButtons();
+            if (state.pendingResult) {
+                applyPendingResult();
+            } else if (!state.hasAnsweredCurrentQuestion) {
+                markTimeoutFeedback();
+            }
+
+            state.pendingEvaluation = false;
+            ui.gameState.textContent = "EVALUATION";
+            loadQueuedQuestionIfNeeded();
+        }
+    }, 200);
+}
+
+// Stop the question timer and clear the interval
+function stopQuestionTimer() {
+    if (state.timerId !== null) {
+        window.clearInterval(state.timerId);
+        state.timerId = null;
+    }
+}
+
+// Load a queued question if it exists
+function loadQueuedQuestionIfNeeded() {
+    if (!state.queuedQuestion) {
+        return;
+    }
+
+    const nextQuestion = state.queuedQuestion;
+    state.queuedQuestion = null;
+    handleQuestion(nextQuestion);
+}
+
+// Reset the state of the answer buttons to their default state when a new question is loaded
+function resetQuestionButtons() {
+    for (const button of ui.answerButtons) {
+        button.disabled = true;
+        button.classList.remove("selected", "correct", "wrong", "timeout");
+    }
+}
+
+// Disable the answer buttons to prevent interaction when there is no active question or during evaluation.
+function disableAnswerButtons() {
+    for (const button of ui.answerButtons) {
+        button.disabled = true;
+    }
+}
+
+// Enable the answer buttons for interaction when a new question is loaded and the player can submit answers.
+function enableAnswerButtons() {
+    for (const button of ui.answerButtons) {
+        button.disabled = false;
+    }
+}
+
+// Set the UI to a waiting state with a specific message, and reset question-related UI elements.
+function setWaitingState(message) {
+    ui.questionMeta.textContent = "No active question";
+    ui.questionText.textContent = "Open this page, bind the controller in the frontend, and wait for the game to start.";
+    ui.timer.textContent = "30";
+    resetQuestionButtons();
+    setStatus(message);
+}
+
+// Set the status message displayed to the player in the UI.
+function setStatus(message) { ui.statusText.textContent = message; }
+
+// Set the UI to an error state with a specific message, and disable interactions.
+function setErrorState(message) {
+    ui.gameState.textContent = "ERROR";
+    setStatus(message);
+}
+
+// This topic is used by the controller to register itself with the backend when it connects to MQTT.
+function topicControllerRegister(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "register"); }
+
+// This topic is used by the backend to ping the controller to check if it's still active.
+function topicControllerPing(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "ping"); }
+
+// This topic is used by the backend to check if the controller is still active.
+function topicControllerPong(id) { return buildTopic(MQTT_PREFIX, "controller", encodeURIComponent(id), "pong"); }
+
+// This topic is used by the backend to send updates about the player's status to the frontend
+function topicPlayerStatus(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "status"); }
+
+// This topic is used by the frontend to send the player's answer to the backend
+function topicPlayerAnswer(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "answer"); }
+
+// This topic is used by the backend to send the result of the player's answer after evaluation
+function topicPlayerResult(playerId) { return buildTopic(MQTT_PREFIX, "player", playerId, "result"); }
+
+// Game state topics
+function topicGameState() { return buildTopic(MQTT_PREFIX, "game", "state"); }
+
+// Countdown topic before game starts
+function topicGameCountdown() { return buildTopic(MQTT_PREFIX, "game", "countdown"); }
+
+// New question topic
+function topicGameQuestion() { return buildTopic(MQTT_PREFIX, "game", "question"); }
+
+// Game end topic
+function topicGameEnd() { return buildTopic(MQTT_PREFIX, "game", "end"); }
