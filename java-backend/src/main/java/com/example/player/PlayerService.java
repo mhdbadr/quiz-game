@@ -9,6 +9,8 @@ import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -157,6 +159,62 @@ public class PlayerService {
         }
 
         playerRepository.unbindByUserId(normalizedUserId, handler);
+    }
+
+    // Mark the controller as connected when it sends a pong or reconnects.
+    public void markControllerConnected(String controllerId) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        playerRepository.updateControllerStatus(normalizedControllerId, ConnectionStatus.CONNECTED, result -> {
+        });
+    }
+
+    // Update the ready flag for the current player in the lobby.
+    public void updatePlayerReady(String userId, boolean ready) {
+        var normalizedUserId = requireNonBlank(userId, "userId is required");
+        playerRepository.updatePlayerReady(normalizedUserId, ready);
+    }
+
+    // Return all known controllers for MQTT heartbeat checks.
+    public List<ControllerInfo> getAllControllers() {
+        return playerRepository.getAllControllers();
+    }
+
+    // Return the player that is currently bound to one controller.
+    public Optional<PlayerBinding> getBindingByControllerId(String controllerId) {
+        var normalizedControllerId = requireNonBlank(controllerId, "controllerId is required");
+        return playerRepository.getBindingByControllerId(normalizedControllerId);
+    }
+
+    // Disconnect controllers that have not answered in time.
+    public List<ControllerInfo> disconnectControllersWithoutHeartbeat(long timeoutMs) {
+        if (timeoutMs <= 0) {
+            throw new BadRequestException("timeoutMs must be greater than zero");
+        }
+
+        return playerRepository.disconnectControllersWithoutHeartbeat(timeoutMs);
+    }
+
+    // Return only players whose controllers are still connected.
+    public List<PlayerBinding> getActiveLobbyPlayers() {
+        var allPlayers = playerRepository.getAllBindings();
+        var activePlayers = new ArrayList<PlayerBinding>();
+
+        for (var player : allPlayers) {
+            if (player.isConnected()) {
+                activePlayers.add(player);
+            }
+        }
+
+        return activePlayers;
+    }
+
+    // Disconnect controllers that did not answer after the given ping time.
+    public List<ControllerInfo> disconnectControllersWithoutPongSince(Instant pingSentAt) {
+        if (pingSentAt == null) {
+            throw new BadRequestException("pingSentAt is required");
+        }
+
+        return playerRepository.disconnectControllersWithoutPongSince(pingSentAt);
     }
 
     private String requireNonBlank(String value, String message) {
